@@ -52,16 +52,27 @@ jobs:
         run: npm run build
 
   secrets-history:
-    # No bloquea el merge mientras el historial tenga claves conocidas:
-    # requiere rotarlas y purgar el historial (acción manual documentada en
-    # docs/SECURITY_HARDENING.md). El job queda como señal visible.
+    # En PR se escanean solo los commits nuevos: la clave histórica conocida
+    # (pendiente de rotación/purga, ver docs/SECURITY_HARDENING.md) no bloquea
+    # el merge, pero cualquier secreto introducido por el PR sí lo hace.
+    # En push a main/dev se mantiene el escaneo completo como señal visible.
     runs-on: ubuntu-latest
-    continue-on-error: true
     steps:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
-      - name: gitleaks (historial, redactado)
+      - name: gitleaks (commits nuevos del PR)
+        if: github.event_name == 'pull_request'
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          docker run --rm -v "$PWD:/repo" zricethezav/gitleaks:latest \
+            detect --source /repo --redact --no-banner \
+            --log-opts="${BASE_SHA}..${HEAD_SHA}"
+      - name: gitleaks (historial completo, informativo)
+        if: github.event_name != 'pull_request'
+        continue-on-error: true
         run: |
           docker run --rm -v "$PWD:/repo" zricethezav/gitleaks:latest \
             detect --source /repo --redact --no-banner
