@@ -96,6 +96,22 @@ export const creditService = {
   },
 }
 
+export const billingService = {
+  getPlans(): Promise<import('@/types/api').BillingPlan[]> {
+    return http.get<import('@/types/api').BillingPlan[]>('/billing/plans')
+  },
+  createCheckout(provider: string, plan: string): Promise<import('@/types/api').CheckoutResponse> {
+    return request<import('@/types/api').CheckoutResponse>('/billing/checkout', {
+      method: 'POST',
+      body: JSON.stringify({ provider, plan }),
+      headers: { 'Content-Type': 'application/json' },
+    })
+  },
+  getPurchases(): Promise<import('@/types/api').PurchaseRead[]> {
+    return http.get<import('@/types/api').PurchaseRead[]>('/billing/purchases')
+  },
+}
+
 export const metricsService = {
   getMetrics(): Promise<import('@/types/api').MetricsResponse> {
     return http.get<import('@/types/api').MetricsResponse>('/metrics')
