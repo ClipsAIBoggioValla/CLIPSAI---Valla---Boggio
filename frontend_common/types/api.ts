@@ -309,6 +309,38 @@ export interface CreditsPage {
   total: number
 }
 
+export interface BillingPlan {
+  id: string
+  name: string
+  credits: number
+  price_cents: number
+  currency: string
+}
+
+export interface PurchaseRead {
+  id: string
+  provider: string
+  plan: string
+  credits: number
+  amount_cents: number
+  currency: string
+  status: string
+  external_id: string
+  created_at: string
+}
+
+export interface CheckoutResponse {
+  provider?: string
+  plan?: string
+  credits?: number
+  url?: string
+  checkout_url?: string
+  payment_url?: string
+  session_id?: string
+  id?: string
+  preference_id?: string
+}
+
 export type ClipSortBy = 'created_at_desc' | 'created_at_asc' | 'score_desc' | 'score_asc'
 
 export interface ClipListParams {
