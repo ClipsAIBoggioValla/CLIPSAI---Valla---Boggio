@@ -26,6 +26,8 @@ TIKTOK_AUTH_URL = "https://www.tiktok.com/v2/auth/authorize/"
 TIKTOK_TOKEN_URL = "https://open.tiktokapis.com/v2/oauth/token/"
 TIKTOK_USER_INFO_URL = "https://open.tiktokapis.com/v2/user/info/"
 TIKTOK_PUBLISH_URL = "https://open.tiktokapis.com/v2/post/publish/video/init/"
+TIKTOK_CREATOR_INFO_URL = "https://open.tiktokapis.com/v2/post/publish/creator_info/query/"
+TIKTOK_STATUS_FETCH_URL = "https://open.tiktokapis.com/v2/post/publish/status/fetch/"
 
 DEFAULT_REDIRECT_URI = "https://api.clipsai.xyz/auth/social/tiktok/callback"
 
@@ -372,6 +374,40 @@ def save_tiktok_tokens(db: Session, user_id: str, token_data: dict[str, Any]) ->
     )
 
 
+def query_creator_info(access_token: str) -> dict[str, Any]:
+    """Consulta /creator_info/query/: nickname, max video duration y privacy options."""
+    headers = {"Authorization": f"Bearer {access_token}", "Content-Type": "application/json; charset=UTF-8"}
+    try:
+        resp = requests.post(TIKTOK_CREATOR_INFO_URL, headers=headers, json={}, timeout=15)
+        logger.info("[TIKTOK CREATOR INFO] status=%s", resp.status_code)
+        if resp.status_code >= 400:
+            return {}
+        data = resp.json() if resp.content else {}
+        inner = data.get("data", {}) if isinstance(data.get("data"), dict) else {}
+        return inner or data
+    except Exception as e:
+        logger.warning("[TIKTOK CREATOR INFO ERROR] %s", e)
+        return {}
+
+
+def fetch_publish_status(access_token: str, publish_id: str) -> str:
+    """Consulta /status/fetch/ hasta PUBLISH_COMPLETE o FAILED. Devuelve el status."""
+    headers = {"Authorization": f"Bearer {access_token}", "Content-Type": "application/json; charset=UTF-8"}
+    payload = {"publish_id": publish_id}
+    try:
+        resp = requests.post(TIKTOK_STATUS_FETCH_URL, headers=headers, json=payload, timeout=15)
+        logger.info("[TIKTOK STATUS FETCH] status=%s publish_id=%s", resp.status_code, publish_id)
+        if resp.status_code >= 400:
+            return "FAILED"
+        data = resp.json() if resp.content else {}
+        inner = data.get("data", {}) if isinstance(data.get("data"), dict) else {}
+        status = inner.get("status") or data.get("status") or ""
+        return str(status).upper() or "PROCESSING"
+    except Exception as e:
+        logger.warning("[TIKTOK STATUS FETCH ERROR] %s", e)
+        return "FAILED"
+
+
 __all__ = [
     "generate_pkce_pair",
     "get_tiktok_auth_url",
@@ -379,6 +415,8 @@ __all__ = [
     "exchange_tiktok_code",
     "_fetch_tiktok_user_info",
     "save_tiktok_tokens",
+    "query_creator_info",
+    "fetch_publish_status",
     "_decode_state",
     "_encode_state",
 ]

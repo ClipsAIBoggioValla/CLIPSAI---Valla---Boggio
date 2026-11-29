@@ -1233,6 +1233,19 @@ def _permalink_tiktok(account: SocialAccount, publish_id, inner) -> str:
     return permalink
 
 
+def _esperar_publicacion_tiktok(account: SocialAccount, publish_id: str) -> None:
+    from .tiktok_service import fetch_publish_status
+
+    token = descifrar_token(account.access_token)
+    for _ in range(30):
+        status = fetch_publish_status(token, publish_id)
+        if status == "PUBLISH_COMPLETE":
+            return
+        if status == "FAILED":
+            raise HTTPException(status_code=400, detail="TikTok publish failed")
+        time.sleep(5)
+
+
 def _publish_tiktok(account: SocialAccount, clip: Clip, caption: str | None) -> dict[str, Any]:
     # Auditoría de credenciales TikTok - logs explícitos
     _auditar_cuenta_tiktok(account)
@@ -1255,6 +1268,9 @@ def _publish_tiktok(account: SocialAccount, clip: Clip, caption: str | None) -> 
 
     # 2. Subida del archivo a upload_url via PUT binario
     _subir_archivo_tiktok(upload_url, file_path, file_size)
+
+    # 3. TikTok video/init es asíncrono: consultar status/fetch hasta PUBLISH_COMPLETE/FAILED
+    _esperar_publicacion_tiktok(account, publish_id)
 
     permalink = _permalink_tiktok(account, publish_id, inner)
 

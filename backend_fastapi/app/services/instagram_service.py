@@ -21,8 +21,6 @@ INSTAGRAM_SCOPES = [
     "instagram_basic",
     "instagram_content_publish",
     "pages_show_list",
-    "pages_read_engagement",
-    "business_management",
 ]
 
 META_AUTH_URL = "https://www.facebook.com/v18.0/dialog/oauth"

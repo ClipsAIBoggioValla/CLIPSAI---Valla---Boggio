@@ -23,8 +23,10 @@ export default function PrivacyPage() {
           recibimos los datos de autorización OAuth y tokens necesarios para las funciones que habilitás. No
           recibimos ni almacenamos la contraseña de tu red social. Los permisos solicitados se limitan a las
           funciones de ClipsAI: YouTube (`youtube.readonly` y `youtube.upload`), Instagram
-          (`instagram_basic`, `instagram_content_publish`, `pages_show_list`, `pages_read_engagement` y
-          `business_management`) y TikTok (`user.info.basic`, `video.upload` y `video.publish`).
+          (`instagram_basic`, `instagram_content_publish` y `pages_show_list` — Facebook Login for
+          Business; flujo Instagram Login equivalente: `instagram_business_basic` +
+          `instagram_business_content_publish`) y TikTok (`user.info.basic`, `video.upload` y
+          `video.publish`).
         </p>
       </section>
 
