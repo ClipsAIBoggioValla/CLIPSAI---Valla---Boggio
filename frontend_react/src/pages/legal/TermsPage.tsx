@@ -31,8 +31,9 @@ export default function TermsPage() {
         <p>
           Al conectar una cuenta, autorizás a ClipsAI mediante OAuth a solicitar únicamente los permisos
           necesarios para la integración: YouTube (`youtube.readonly` y `youtube.upload`), Instagram
-          (`instagram_basic`, `instagram_content_publish`, `pages_show_list`, `pages_read_engagement` y
-          `business_management`) y TikTok
+          (`instagram_basic`, `instagram_content_publish` y `pages_show_list` — Facebook Login for
+          Business; flujo Instagram Login equivalente: `instagram_business_basic` +
+          `instagram_business_content_publish`) y TikTok
           (`user.info.basic`, `video.upload` y `video.publish`). No compartas tu contraseña de esas plataformas
           con ClipsAI. Podés desconectar una integración desde la aplicación o revocar el acceso en la
           configuración de seguridad de la plataforma. La revocación no retira publicaciones ya realizadas.
