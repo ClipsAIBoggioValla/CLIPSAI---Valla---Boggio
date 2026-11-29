@@ -643,6 +643,14 @@ def _ventana_pico(t_pico: float, rampa: float = ZOOM_RAMPA) -> str:
     )
 
 
+def _max_anidado(terminos: List[str], base: str = "0") -> str:
+    """Expresión max() binaria anidada (ffmpeg no acepta max con >2 args)."""
+    expresion = base
+    for termino in terminos:
+        expresion = f"max({expresion},{termino})"
+    return expresion
+
+
 def _filtro_zoompan(picos: List[float] | None, fps: int = ZOOM_FPS, zoom_max: float = ZOOM_MAX_BODY) -> str:
     """zoompan guiado por picos RMS (issue #117): 1.0 -> 1.12 -> 1.0.
 
@@ -653,9 +661,10 @@ def _filtro_zoompan(picos: List[float] | None, fps: int = ZOOM_FPS, zoom_max: fl
     if not picos:
         return ""
     picos_acotados = sorted(picos)[:ZOOM_TOP_K]
-    terminos = ",".join(_ventana_pico(p) for p in picos_acotados)
+    terminos = [_ventana_pico(p) for p in picos_acotados]
+    zoom = _max_anidado(terminos, "0")
     return (
-        f"fps={fps},zoompan=z='1+{(zoom_max - 1):.2f}*max({terminos},0)':"
+        f"fps={fps},zoompan=z='1+{(zoom_max - 1):.2f}*({zoom})':"
         f"x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':d=1:s=1080x1920:fps={fps}"
     )
 
