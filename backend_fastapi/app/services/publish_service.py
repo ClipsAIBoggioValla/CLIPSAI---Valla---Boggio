@@ -138,7 +138,7 @@ def _cuenta_desde_fila_sql(row, uid_uuid) -> SocialAccount:
         platform_account_id=row["platform_account_id"],
         platform_username=row["platform_account_id"],
         access_token=row["access_token"],
-        refresh_token=row["refresh_token"] or row["access_token"],
+        refresh_token=row["refresh_token"],
     )
 
 
@@ -327,6 +327,11 @@ def _aplicar_refresh_tiktok(account: SocialAccount, resp: requests.Response, ref
 
 def _refresh_youtube(account: SocialAccount, refresh_token: str, db) -> bool:
     """Refresh del token de Google/YouTube. True si se renovó."""
+    if not refresh_token.strip():
+        raise HTTPException(
+            status_code=400,
+            detail="La cuenta de YouTube no tiene un refresh_token válido. Reconecta la cuenta desde Integraciones.",
+        )
     client_id = os.getenv("GOOGLE_CLIENT_ID", "").strip()
     client_secret = os.getenv("GOOGLE_CLIENT_SECRET", "").strip()
     if not client_id or not client_secret:
@@ -1455,9 +1460,14 @@ def _manejar_error_refresh(db, account: SocialAccount, platform_norm: str, refre
         raise HTTPException(status_code=400, detail=f"TikTok refresh failed body={refresh_exc}")
     if platform_norm in ("youtube", "instagram"):
         _desconectar_cuenta_oauth(db, account, platform_norm)
+        detail = (
+            "No se pudo renovar el refresh_token de YouTube. Reconecta la cuenta desde Integraciones."
+            if platform_norm == "youtube"
+            else f"Token de {platform_norm} expirado. Reconecta la cuenta desde Integraciones."
+        )
         raise HTTPException(
             status_code=400,
-            detail=f"Token de {platform_norm} expirado. Reconecta la cuenta desde Integraciones.",
+            detail=detail,
         )
     raise Exception(str(refresh_exc))
 
@@ -1482,9 +1492,14 @@ def _fallo_tras_refresh(db, account: SocialAccount, platform_norm: str, pub_exc:
         raise HTTPException(status_code=400, detail=_TIKTOK_DESCONECTAR_MSG)
     if platform_norm in ("youtube", "instagram"):
         _desconectar_cuenta_oauth(db, account, platform_norm)
+        detail = (
+            "No se pudo renovar el refresh_token de YouTube; puede faltar o haber sido rechazado. Reconecta la cuenta desde Integraciones."
+            if platform_norm == "youtube"
+            else f"Token de {platform_norm} expirado. Reconecta la cuenta desde Integraciones."
+        )
         raise HTTPException(
             status_code=400,
-            detail=f"Token de {platform_norm} expirado. Reconecta la cuenta desde Integraciones.",
+            detail=detail,
         )
     raise pub_exc
 
