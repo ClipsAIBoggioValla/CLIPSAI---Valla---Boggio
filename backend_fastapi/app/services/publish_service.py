@@ -4,6 +4,7 @@ import asyncio
 import json
 import logging
 import os
+import tempfile
 import time
 import uuid
 from datetime import datetime, timedelta, timezone
@@ -17,10 +18,7 @@ from ..config import get_settings
 from ..database import SessionLocal
 from ..models import Clip
 from ..models.social_account import SocialAccount
-<<<<<<< HEAD
-=======
 from .r2_service import BUCKET_NAME_ENV, get_r2_client, r2_object_key_from_url
->>>>>>> d74044d (fix(publish): resolve R2 clips to temp file and handle YouTube refresh 400)
 from .media_signing import signed_query
 from .token_crypto import cifrar_token, descifrar_token
 
@@ -346,9 +344,6 @@ def _refresh_youtube(account: SocialAccount, refresh_token: str, db) -> bool:
     )
     logger.info("[YOUTUBE REFRESH] status=%s", resp.status_code)
     if resp.status_code != 200:
-<<<<<<< HEAD
-        logger.warning("[YOUTUBE REFRESH FAILED] status=%s", resp.status_code)
-=======
         error = _json_de_respuesta(resp).get("error")
         known_errors = ("invalid_grant", "invalid_client", "unauthorized_client", "invalid_request", "unsupported_grant_type")
         reason = error if isinstance(error, str) and error in known_errors else "unknown"
@@ -358,7 +353,6 @@ def _refresh_youtube(account: SocialAccount, refresh_token: str, db) -> bool:
                 status_code=400,
                 detail="No se pudo renovar el token de YouTube. Reconecta la cuenta desde Integraciones.",
             )
->>>>>>> d74044d (fix(publish): resolve R2 clips to temp file and handle YouTube refresh 400)
         return False
     return _aplicar_refresh_youtube(account, resp, db)
 
@@ -585,13 +579,32 @@ def _primer_candidato_existente(candidatos: list[str]) -> str | None:
     return None
 
 
-def _resolver_archivo_youtube(clip: Clip) -> str | None:
+def _descargar_archivo_r2_youtube(storage_path: str, temp_dir: str | None) -> str | None:
+    """Descarga a un archivo temporal un clip almacenado en R2."""
+    key = r2_object_key_from_url(storage_path, os.getenv("R2_PUBLIC_URL"))
+    if not key or not temp_dir:
+        return None
+    try:
+        response = get_r2_client().get_object(Bucket=BUCKET_NAME_ENV, Key=key)
+        suffix = os.path.splitext(key)[1] or ".mp4"
+        with tempfile.NamedTemporaryFile(dir=temp_dir, suffix=suffix, delete=False) as temp_file:
+            with response["Body"] as body:
+                temp_file.write(body.read())
+        return temp_file.name
+    except Exception as exc:
+        logger.exception("[publish] fallo descargando clip desde R2 para YouTube key=%s", key)
+        raise HTTPException(
+            status_code=502,
+            detail="No se pudo obtener el archivo del clip desde R2 para publicarlo en YouTube.",
+        ) from exc
+
+
+def _resolver_archivo_youtube(clip: Clip, temp_dir: str | None = None) -> str | None:
     """Ruta del MP4 físico para YouTube (storage_path directo o candidatos)."""
     file_path = (clip.storage_path or "").strip()
     if file_path and os.path.isfile(file_path):
         return file_path
-    # Try to locate via storage pattern or use dummy
-    return _primer_candidato_existente(_candidatos_archivo_youtube(clip))
+    return _descargar_archivo_r2_youtube(file_path, temp_dir)
 
 
 def _body_multipart_youtube(boundary: str, metadata: dict, video_file: str) -> bytes:
@@ -641,8 +654,12 @@ def _publicar_upload_youtube(account: SocialAccount, video_file: str, title: str
         return requests.post(url, headers=headers, data=body, timeout=60)
     except HTTPException:
         raise
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=f"Error leyendo archivo de video: {e}")
+    except Exception as exc:
+        logger.exception("[publish] fallo preparando o enviando video a YouTube")
+        raise HTTPException(
+            status_code=502,
+            detail="No se pudo enviar el video a YouTube. Revisa el log del servidor para el error real.",
+        ) from exc
 
 
 def _video_id_de_data(data: dict) -> Any:
@@ -702,16 +719,13 @@ def _validar_respuesta_youtube(resp: requests.Response) -> None:
 
 def _publish_youtube(account: SocialAccount, clip: Clip, caption: str | None) -> dict[str, Any]:
     title, description = _titulos_youtube(caption, clip)
-
-    video_file = _resolver_archivo_youtube(clip)
-    resp = _publicar_upload_youtube(account, video_file, title, description)
-
-    _validar_respuesta_youtube(resp)
-
-    data = _json_de_respuesta(resp)
-
-    post_id, permalink = _permalink_youtube(data)
-    return {"status": "published", "platform": "youtube", "post_id": post_id, "url": permalink}
+    with tempfile.TemporaryDirectory(prefix="clipsai-youtube-") as temp_dir:
+        video_file = _resolver_archivo_youtube(clip, temp_dir)
+        resp = _publicar_upload_youtube(account, video_file, title, description)
+        _validar_respuesta_youtube(resp)
+        data = _json_de_respuesta(resp)
+        post_id, permalink = _permalink_youtube(data)
+        return {"status": "published", "platform": "youtube", "post_id": post_id, "url": permalink}
 
 
 def _primer_ig_id_de_paginas(paginas: list, access_token: str) -> str:
@@ -1643,7 +1657,7 @@ def publish_clip_task(clip_id: uuid.UUID, platform: str, caption: str | None, we
         _marcar_fallido(db, clip_id, str(he.detail)[:2000])
         return {"status": "failed", "platform": platform, "error": str(he.detail), "code": he.status_code}
     except Exception as exc:
-        logger.error(f"[publish] error clip={clip_id} exc={exc}", exc_info=True)
+        logger.exception("[publish] error clip=%s platform=%s", clip_id, platform)
         _marcar_fallido(db, clip_id, str(exc)[:2000])
         return {"status": "failed", "platform": platform, "error": str(exc)}
     finally:
