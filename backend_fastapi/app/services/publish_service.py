@@ -1059,12 +1059,38 @@ def _candidatos_archivo_tiktok(clip: Clip) -> list[str]:
     return candidatos
 
 
-def _seleccionar_archivo_tiktok(clip: Clip) -> str | None:
-    """Primer candidato existente y no vacío para subir a TikTok."""
+def _copiar_body_r2_tiktok(body, temp_file) -> None:
+    """Copia en bloques el body de R2 al archivo temporal de TikTok."""
+    while chunk := body.read(8 * 1024 * 1024):
+        temp_file.write(chunk)
+
+
+def _descargar_archivo_r2_tiktok(storage_path: str, temp_dir: str | None) -> str | None:
+    """Descarga una URL R2 validada al directorio temporal de TikTok."""
+    key = r2_object_key_from_url(storage_path, os.getenv("R2_PUBLIC_URL"))
+    if not key or not temp_dir:
+        return None
+    try:
+        response = get_r2_client().get_object(Bucket=BUCKET_NAME_ENV, Key=key)
+        suffix = os.path.splitext(key)[1] or ".mp4"
+        with response["Body"] as body:
+            with tempfile.NamedTemporaryFile(dir=temp_dir, suffix=suffix, delete=False) as temp_file:
+                _copiar_body_r2_tiktok(body, temp_file)
+        return temp_file.name
+    except Exception as exc:
+        logger.exception("[publish] fallo descargando clip desde R2 para TikTok key=%s", key)
+        raise HTTPException(
+            status_code=502,
+            detail="No se pudo obtener el archivo del clip desde R2 para publicarlo en TikTok.",
+        ) from exc
+
+
+def _seleccionar_archivo_tiktok(clip: Clip, temp_dir: str | None = None) -> str | None:
+    """Usa primero un archivo local; si falta, intenta resolverlo desde R2."""
     for cand in _candidatos_archivo_tiktok(clip):
         if os.path.exists(cand) and os.path.getsize(cand) > 0:
             return cand
-    return None
+    return _descargar_archivo_r2_tiktok((clip.storage_path or "").strip(), temp_dir)
 
 
 def _leer_archivo_tiktok(file_path: str) -> int:
@@ -1245,9 +1271,9 @@ def _auditar_cuenta_tiktok(account: SocialAccount) -> None:
         logger.error(f"[AUDITORIA BD] tiktok audit error {e}")
 
 
-def _file_path_tiktok(clip: Clip) -> str:
+def _file_path_tiktok(clip: Clip, temp_dir: str | None = None) -> str:
     """Archivo físico del clip para TikTok; HTTPException 404 si no existe."""
-    file_path = _seleccionar_archivo_tiktok(clip)
+    file_path = _seleccionar_archivo_tiktok(clip, temp_dir)
     # Modo 100% real: si no hay archivo físico, error 404 real
     if not file_path or not os.path.exists(file_path):
         raise HTTPException(status_code=404, detail=f"Archivo de clip no encontrado para TikTok: {clip.storage_path}. Debe existir .mp4 físico en storage antes de publicar.")
@@ -1284,14 +1310,18 @@ def _esperar_publicacion_tiktok(account: SocialAccount, publish_id: str) -> None
 def _publish_tiktok(account: SocialAccount, clip: Clip, caption: str | None) -> dict[str, Any]:
     # Auditoría de credenciales TikTok - logs explícitos
     _auditar_cuenta_tiktok(account)
+    title = _texto_o_fallback(caption, clip, "ClipsAI")[:150]
+    with tempfile.TemporaryDirectory(prefix="clipsai-tiktok-") as temp_dir:
+        return _publicar_tiktok_con_archivo(account, clip, title, temp_dir)
 
+
+def _publicar_tiktok_con_archivo(account: SocialAccount, clip: Clip, title: str, temp_dir: str) -> dict[str, Any]:
     # 1. Inicialización FILE_UPLOAD: leer archivo MP4 físico real (modo 100% real)
-    file_path = _file_path_tiktok(clip)
+    file_path = _file_path_tiktok(clip, temp_dir)
 
     file_size = _leer_archivo_tiktok(file_path)
     logger.info(f"[TIKTOK PUBLISH] Archivo local {file_path} video_size={file_size} bytes")
 
-    title = _texto_o_fallback(caption, clip, "ClipsAI")[:150]
     data = _iniciar_upload_tiktok(account, file_path, file_size, title)
 
     publish_id, upload_url, inner = _extraer_ids_tiktok(data)
