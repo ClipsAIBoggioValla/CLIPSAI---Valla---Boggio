@@ -17,6 +17,10 @@ from ..config import get_settings
 from ..database import SessionLocal
 from ..models import Clip
 from ..models.social_account import SocialAccount
+<<<<<<< HEAD
+=======
+from .r2_service import BUCKET_NAME_ENV, get_r2_client, r2_object_key_from_url
+>>>>>>> d74044d (fix(publish): resolve R2 clips to temp file and handle YouTube refresh 400)
 from .media_signing import signed_query
 from .token_crypto import cifrar_token, descifrar_token
 
@@ -342,7 +346,19 @@ def _refresh_youtube(account: SocialAccount, refresh_token: str, db) -> bool:
     )
     logger.info("[YOUTUBE REFRESH] status=%s", resp.status_code)
     if resp.status_code != 200:
+<<<<<<< HEAD
         logger.warning("[YOUTUBE REFRESH FAILED] status=%s", resp.status_code)
+=======
+        error = _json_de_respuesta(resp).get("error")
+        known_errors = ("invalid_grant", "invalid_client", "unauthorized_client", "invalid_request", "unsupported_grant_type")
+        reason = error if isinstance(error, str) and error in known_errors else "unknown"
+        logger.warning("[YOUTUBE REFRESH FAILED] status=%s reason=%s", resp.status_code, reason)
+        if resp.status_code == 400:
+            raise HTTPException(
+                status_code=400,
+                detail="No se pudo renovar el token de YouTube. Reconecta la cuenta desde Integraciones.",
+            )
+>>>>>>> d74044d (fix(publish): resolve R2 clips to temp file and handle YouTube refresh 400)
         return False
     return _aplicar_refresh_youtube(account, resp, db)
 
