@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
 import uuid
 from typing import Any
 
@@ -12,6 +13,8 @@ from ..deps import CurrentUser, DbSession
 from ._clip_common import assert_clip_ownership as _assert_ownership, get_clip_or_404 as _get_clip_or_404
 from ..models import Clip, Video
 from ..schemas import PublishClipRequest, PublishClipResponse
+
+logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/clips", tags=["clips"])
 
@@ -51,10 +54,14 @@ def publish_clip(
         from ..services.publish_service import publish_clip_task
 
         background_tasks.add_task(publish_clip_task, clip.id, platform, payload.caption, payload.webhook_override_url, str(current_user.id))
-    except Exception as e:
+        _encolar_publicacion(db, clip, platform)
+    except Exception as exc:
+        logger.exception("[publish] no se pudo encolar clip=%s platform=%s", clip_id, platform)
         _marcar_publicacion_fallida(db, clip)
-        raise HTTPException(status_code=500, detail=str(e))
-    _encolar_publicacion(db, clip, platform)
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="No se pudo iniciar la publicación. Revisa el log del servidor para el error real.",
+        ) from exc
     return PublishClipResponse(detail="Publicación encolada", clip_id=clip.id, status="PUBLISHING", platform=platform)
 
 
@@ -76,10 +83,11 @@ def _marcar_publicacion_fallida(db, clip: Any) -> None:
         db.add(clip)
         db.commit()
     except Exception:
+        logger.exception("[publish] no se pudo marcar FAILED clip=%s", getattr(clip, "id", None))
         try:
             db.rollback()
         except Exception:
-            pass
+            logger.exception("[publish] rollback fallido al marcar FAILED clip=%s", getattr(clip, "id", None))
 
 
 def _estado_publicacion_efectivo(clip: Any) -> str:
