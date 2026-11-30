@@ -1120,6 +1120,13 @@ def _validar_upload_tiktok(resp: requests.Response) -> None:
         raise HTTPException(status_code=400, detail=f"TikTok API error {resp.status_code}: {detail}")
 
 
+def _chunk_size_tiktok(file_size: int) -> int:
+    """Tamaño base por chunk según los límites de FILE_UPLOAD de TikTok."""
+    if file_size <= 64_000_000:
+        return file_size
+    return min(50_000_000, file_size // 2)
+
+
 def _iniciar_upload_tiktok(account: SocialAccount, file_path: str, file_size: int, title: str) -> tuple[str | None, str, dict]:
     """Llama al init de FILE_UPLOAD de TikTok. Devuelve (upload_url, publish_id, data)."""
     # Auditoría: verifica API v2 de TikTok con FILE_UPLOAD
@@ -1131,6 +1138,7 @@ def _iniciar_upload_tiktok(account: SocialAccount, file_path: str, file_size: in
         "Authorization": f"Bearer {token}",
         "Content-Type": "application/json; charset=UTF-8",
     }
+    chunk_size = _chunk_size_tiktok(file_size)
     payload = {
         "post_info": {
             "title": title,
@@ -1142,8 +1150,8 @@ def _iniciar_upload_tiktok(account: SocialAccount, file_path: str, file_size: in
         "source_info": {
             "source": "FILE_UPLOAD",
             "video_size": file_size,
-            "chunk_size": file_size,
-            "total_chunk_count": 1
+            "chunk_size": chunk_size,
+            "total_chunk_count": file_size // chunk_size
         }
     }
 
@@ -1240,21 +1248,30 @@ def _extraer_ids_tiktok(data: dict) -> tuple[str, str, dict]:
 
 
 def _subir_archivo_tiktok(upload_url: str, file_path: str, file_size: int) -> None:
-    """Sube el archivo MP4 vía PUT binario. HTTPException si la subida falla."""
+    """Sube el archivo MP4 en chunks secuenciales. HTTPException si falla."""
     try:
         with open(file_path, "rb") as f:
-            file_bytes = f.read()
-        headers_put = {
-            "Content-Type": "video/mp4",
-            "Content-Range": f"bytes 0-{file_size - 1}/{file_size}",
-        }
-        logger.info("[TIKTOK UPLOAD] PUT Content-Range=%s size=%s", headers_put["Content-Range"], file_size)
-        resp_put = requests.put(upload_url, headers=headers_put, data=file_bytes, timeout=60)
-        logger.info("[TIKTOK UPLOAD] status=%s", resp_put.status_code)
-        if resp_put.status_code not in (200, 201, 204):
-            logger.error("[TIKTOK UPLOAD ERROR] status=%s", resp_put.status_code)
-            raise HTTPException(status_code=400, detail=f"TikTok upload error {resp_put.status_code}")
-        logger.info("[TIKTOK UPLOAD] Confirmación subida exitosa status={}".format(resp_put.status_code))
+            chunk_size = _chunk_size_tiktok(file_size)
+            total_chunk_count = file_size // chunk_size
+            for chunk_index in range(total_chunk_count):
+                first_byte = chunk_index * chunk_size
+                chunk_length = chunk_size if chunk_index < total_chunk_count - 1 else file_size - first_byte
+                file_bytes = f.read(chunk_length)
+                if len(file_bytes) != chunk_length:
+                    raise HTTPException(status_code=400, detail="El tamaño del archivo TikTok cambió durante la subida")
+                last_byte = first_byte + chunk_length - 1
+                headers_put = {
+                    "Content-Type": "video/mp4",
+                    "Content-Length": str(chunk_length),
+                    "Content-Range": f"bytes {first_byte}-{last_byte}/{file_size}",
+                }
+                logger.info("[TIKTOK UPLOAD] PUT Content-Range=%s size=%s", headers_put["Content-Range"], chunk_length)
+                resp_put = requests.put(upload_url, headers=headers_put, data=file_bytes, timeout=60)
+                expected_status = 201 if chunk_index == total_chunk_count - 1 else 206
+                logger.info("[TIKTOK UPLOAD] chunk=%s/%s status=%s", chunk_index + 1, total_chunk_count, resp_put.status_code)
+                if resp_put.status_code != expected_status:
+                    logger.error("[TIKTOK UPLOAD ERROR] status=%s expected=%s", resp_put.status_code, expected_status)
+                    raise HTTPException(status_code=400, detail=f"TikTok upload error {resp_put.status_code}")
     except HTTPException:
         raise
     except Exception as e:
