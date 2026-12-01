@@ -580,6 +580,7 @@ def _apply_result(db: Any, clip: Clip, plan: RetrimPlan, output: Path) -> None:
                 "last_file": str(output),
                 "caption_style": plan.config.caption_style,
                 "watermark_path": plan.config.watermark_path,
+                "sfx_mood": plan.config.sfx_mood,
             },
         },
     )

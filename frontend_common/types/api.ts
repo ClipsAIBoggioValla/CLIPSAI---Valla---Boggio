@@ -180,6 +180,7 @@ export interface RetrimOptions {
   default_caption_style: CaptionStyle
   has_hook: boolean
   watermark_path: string | null
+  sfx_mood: SfxMood
 }
 
 export type PublishPlatform = 'tiktok' | 'instagram' | 'youtube' | 'webhook'
