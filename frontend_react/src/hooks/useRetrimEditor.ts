@@ -9,6 +9,8 @@ import type {
   RetrimResponse,
   RetrimSubtitleCue,
   SfxMood,
+  WatermarkAsset,
+  WatermarkPosition,
 } from '@/types/api'
 
 export const RETRIM_MIN_DURATION = 5
@@ -52,22 +54,31 @@ export default function useRetrimEditor(clip: ClipListItem) {
   const [end, setEnd] = useState(clip.end_time)
   const [subtitlesText, setSubtitlesText] = useState('')
   const [captionStyle, setCaptionStyle] = useState<CaptionStyle>(DEFAULT_STYLE)
-  const [watermarkPath, setWatermarkPath] = useState('')
+  const [watermarkAssets, setWatermarkAssets] = useState<WatermarkAsset[]>([])
+  const [watermarkAssetId, setWatermarkAssetId] = useState('')
+  const [watermarkPosition, setWatermarkPosition] = useState<WatermarkPosition>('bottom_right')
+  const [watermarkScale, setWatermarkScale] = useState(0.204)
+  const [watermarkOpacity, setWatermarkOpacity] = useState(0.6)
+  const [uploadingWatermark, setUploadingWatermark] = useState(false)
   const [enableHook, setEnableHook] = useState(false)
   const [sfxMood, setSfxMood] = useState<SfxMood>('transition')
 
   useEffect(() => {
     let active = true
     setLoading(true)
-    clipService.getRetrimOptions(clip.id)
-      .then((opts) => {
+    Promise.all([clipService.getRetrimOptions(clip.id), clipService.listWatermarks()])
+      .then(([opts, assets]) => {
         if (!active) return
         setOptions(opts)
+        setWatermarkAssets(assets)
         setStart(opts.start_time)
         setEnd(opts.end_time)
         setSubtitlesText(opts.subtitles_text)
         setCaptionStyle(opts.default_caption_style)
-        setWatermarkPath(opts.watermark_path ?? '')
+        setWatermarkAssetId(opts.watermark_asset_id ?? '')
+        setWatermarkPosition(opts.watermark_position)
+        setWatermarkScale(opts.watermark_scale)
+        setWatermarkOpacity(opts.watermark_opacity)
         setEnableHook(opts.has_hook)
         setSfxMood(opts.sfx_mood)
       })
@@ -90,6 +101,26 @@ export default function useRetrimEditor(clip: ClipListItem) {
     setEnd(clamp(value, start + RETRIM_MIN_DURATION, maxTime))
   }
 
+  async function uploadWatermark(file: File): Promise<void> {
+    const validMime = ['image/png', 'image/jpeg', 'image/webp'].includes(file.type)
+    const validExtension = /\.(png|jpe?g|webp)$/i.test(file.name)
+    if (!validMime || !validExtension || file.size > 5 * 1024 * 1024) {
+      setError('Elegí una imagen PNG, JPEG o WebP de hasta 5 MB.')
+      return
+    }
+    setUploadingWatermark(true)
+    setError(null)
+    try {
+      const asset = await clipService.uploadWatermark(file)
+      setWatermarkAssets((current) => [...current.filter((item) => item.id !== asset.id), asset])
+      setWatermarkAssetId(asset.id)
+    } catch (err) {
+      setError(err instanceof ApiError ? err.detail : 'No pudimos subir la marca de agua.')
+    } finally {
+      setUploadingWatermark(false)
+    }
+  }
+
   async function submit(): Promise<RetrimResponse | null> {
     const duration = end - start
     if (duration < RETRIM_MIN_DURATION || duration > RETRIM_MAX_DURATION) {
@@ -109,7 +140,10 @@ export default function useRetrimEditor(clip: ClipListItem) {
         ...subtitlePayload(options, subtitlesText, start, end),
         render_config: {
           caption_style: captionStyle,
-          watermark_path: watermarkPath.trim() || null,
+          watermark_asset_id: watermarkAssetId || null,
+          watermark_position: watermarkPosition,
+          watermark_scale: watermarkScale,
+          watermark_opacity: watermarkOpacity,
           enable_hook_teaser: enableHook,
           sfx_mood: sfxMood,
         },
@@ -133,14 +167,23 @@ export default function useRetrimEditor(clip: ClipListItem) {
     maxTime,
     subtitlesText,
     captionStyle,
-    watermarkPath,
+    watermarkAssets,
+    watermarkAssetId,
+    watermarkPosition,
+    watermarkScale,
+    watermarkOpacity,
+    uploadingWatermark,
     enableHook,
     sfxMood,
     changeStart,
     changeEnd,
     setSubtitlesText,
     setCaptionStyle,
-    setWatermarkPath,
+    setWatermarkAssetId,
+    setWatermarkPosition,
+    setWatermarkScale,
+    setWatermarkOpacity,
+    uploadWatermark,
     setEnableHook,
     setSfxMood,
     submit,

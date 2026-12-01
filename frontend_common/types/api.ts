@@ -136,6 +136,10 @@ export interface RetrimRenderConfig {
   caption_style?: CaptionStyle
   enable_auto_crop?: boolean
   watermark_path?: string | null
+  watermark_asset_id?: string | null
+  watermark_position?: WatermarkPosition
+  watermark_scale?: number
+  watermark_opacity?: number
   outro_path?: string | null
   resolution?: string
   fps?: number
@@ -179,8 +183,18 @@ export interface RetrimOptions {
   caption_styles: CaptionStyle[]
   default_caption_style: CaptionStyle
   has_hook: boolean
-  watermark_path: string | null
+  watermark_asset_id: string | null
+  watermark_position: WatermarkPosition
+  watermark_scale: number
+  watermark_opacity: number
   sfx_mood: SfxMood
+}
+
+export type WatermarkPosition = 'top_left' | 'top_right' | 'bottom_left' | 'bottom_right'
+
+export interface WatermarkAsset {
+  id: string
+  name: string
 }
 
 export type PublishPlatform = 'tiktok' | 'instagram' | 'youtube' | 'webhook'

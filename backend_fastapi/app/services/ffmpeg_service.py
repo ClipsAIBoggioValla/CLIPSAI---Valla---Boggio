@@ -104,6 +104,67 @@ def escape_subtitles_path(path: str | Path) -> str:
     return _duplicar_escape_unidad(escaped, posix)
 
 
+def build_watermark_filter(
+    width: int,
+    height: int,
+    position: str = "bottom_right",
+    scale: float = 0.204,
+    opacity: float = 0.6,
+    base_filter: str | None = None,
+) -> str:
+    """Filtergraph compartido por render inicial y retrim para el overlay."""
+    coordinates = {
+        "top_left": ("24", "24"),
+        "top_right": ("W-w-24", "24"),
+        "bottom_left": ("24", "H-h-24"),
+        "bottom_right": ("W-w-24", "H-h-24"),
+    }
+    x, y = coordinates.get(position, coordinates["bottom_right"])
+    watermark_width = max(1, int(width * scale))
+    base = f"[0:v]{base_filter}[base];" if base_filter else ""
+    base_label = "[base]" if base_filter else "[0:v]"
+    return (
+        f"{base}[1:v]scale={watermark_width}:-1,format=rgba,"
+        f"colorchannelmixer=aa={opacity:g}[wm];"
+        f"{base_label}[wm]overlay={x}:{y}:shortest=1[outv]"
+    )
+
+
+def _successful_watermark_output(output: Path, result) -> bool:
+    return result.returncode == 0 and output.is_file() and output.stat().st_size > 0
+
+
+def apply_watermark(
+    video_path: str | Path,
+    watermark_path: str | Path | None,
+    width: int = 1080,
+    height: int = 1920,
+    position: str = "bottom_right",
+    scale: float = 0.204,
+    opacity: float = 0.6,
+    base_filter: str | None = None,
+) -> str:
+    """Aplica el overlay común conservando audio y reemplazando el video atómicamente."""
+    source = Path(video_path)
+    watermark = Path(watermark_path) if watermark_path else None
+    if watermark is None or not watermark.is_file():
+        return str(source)
+    output = source.with_name(f".{source.stem}.watermark{source.suffix}")
+    command = [
+        "ffmpeg", "-y", "-i", str(source), "-loop", "1", "-i", str(watermark),
+        "-filter_complex", build_watermark_filter(width, height, position, scale, opacity, base_filter),
+        "-map", "[outv]", "-map", "0:a?", "-c:v", "libx264", "-preset", "ultrafast",
+        "-crf", "20", "-c:a", "copy", "-movflags", "+faststart", str(output),
+    ]
+    result = subprocess.run(command, capture_output=True, text=True, timeout=300)
+    if not _successful_watermark_output(output, result):
+        output.unlink(missing_ok=True)
+        detail = (result.stderr or "").strip()[-1000:]
+        raise RuntimeError(f"No se pudo aplicar el watermark: {detail}")
+    output.replace(source)
+    return str(source)
+
+
 def _escape_for_filter(path: str | Path) -> str:
     return escape_subtitles_path(path)
 

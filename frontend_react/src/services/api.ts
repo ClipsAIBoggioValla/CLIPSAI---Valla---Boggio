@@ -147,6 +147,14 @@ export const clipService = {
   getRetrimOptions(clipId: string): Promise<import('@/types/api').RetrimOptions> {
     return http.get<import('@/types/api').RetrimOptions>(`/clips/${clipId}/retrim/options`)
   },
+  listWatermarks(): Promise<import('@/types/api').WatermarkAsset[]> {
+    return http.get<import('@/types/api').WatermarkAsset[]>('/clips/watermarks')
+  },
+  uploadWatermark(image: File): Promise<import('@/types/api').WatermarkAsset> {
+    const form = new FormData()
+    form.append('image', image, image.name)
+    return http.post<import('@/types/api').WatermarkAsset>('/clips/watermarks', form, { timeout: 30000 })
+  },
 
   list(params?: { video_id?: string; status?: string }): Promise<ClipResponse[]> {
     const qs = buildClipListQuery(params)
