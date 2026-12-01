@@ -19,6 +19,7 @@ from ..models import Clip, Job, Video
 from ..services import retrim_service
 from ..services.ass_generator import CAPTION_STYLES
 from ..services.ffmpeg_service import probe_duration
+from ..services.watermark_service import normalize_config
 
 router = APIRouter(prefix="/clips", tags=["clips-retrim"])
 
@@ -94,7 +95,10 @@ class RetrimOptionsResponse(BaseModel):
     caption_styles: list[str]
     default_caption_style: str
     has_hook: bool
-    watermark_path: str | None = None
+    watermark_asset_id: str | None = None
+    watermark_position: str = "bottom_right"
+    watermark_scale: float = 0.204
+    watermark_opacity: float = 0.6
     sfx_mood: str = _DEFAULT_SFX_MOOD
 
 
@@ -127,8 +131,14 @@ def _load_owned_clip(db: DbSession, clip_id: str, user_id: Any) -> tuple[Clip, J
     return clip, job, video
 
 
-def _plan_from_request(body: RetrimRequest, clip: Clip, source: Any, cues: list[dict[str, Any]]) -> retrim_service.RetrimPlan:
-    config = body.effective_config(clip)
+def _plan_from_request(
+    body: RetrimRequest,
+    clip: Clip,
+    source: Any,
+    cues: list[dict[str, Any]],
+    user_id: Any,
+) -> retrim_service.RetrimPlan:
+    config = normalize_config(body.effective_config(clip), user_id)
     start = float(body.start_time)
     end = float(body.end_time)
     hook = retrim_service.hook_for_window(clip, start, end) if config.enable_hook_teaser else None
@@ -171,7 +181,7 @@ def retrim_clip(
     source = retrim_service.select_source(clip, job, video)
     duration = retrim_service.validate_window(body.start_time, body.end_time, probe_duration(source))
     cues = retrim_service.resolve_cues(body, clip, job, video)
-    plan = _plan_from_request(body, clip, source, cues)
+    plan = _plan_from_request(body, clip, source, cues, current_user.id)
 
     previous = retrim_service.reserve_retrim(clip, db)
     try:
@@ -221,6 +231,9 @@ def retrim_options(
         caption_styles=list(CAPTION_STYLES),
         default_caption_style=style,
         has_hook=bool(retrim_service.hook_for_window(clip, start, end)),
-        watermark_path=meta.get("watermark_path"),
+        watermark_asset_id=meta.get("watermark_asset_id"),
+        watermark_position=str(meta.get("watermark_position") or "bottom_right"),
+        watermark_scale=float(meta.get("watermark_scale", 0.204)),
+        watermark_opacity=float(meta.get("watermark_opacity", 0.6)),
         sfx_mood=_safe_mood(str(meta.get("sfx_mood") or "")),
     )

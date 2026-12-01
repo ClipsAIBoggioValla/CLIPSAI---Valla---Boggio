@@ -11,7 +11,7 @@ import uuid
 from pathlib import Path
 from typing import Any, Literal, Optional
 
-from fastapi import APIRouter, BackgroundTasks, HTTPException, Query, Response, status
+from fastapi import APIRouter, BackgroundTasks, File, HTTPException, Query, Response, UploadFile, status
 from fastapi.responses import FileResponse, RedirectResponse
 from pydantic import BaseModel
 from sqlalchemy import func, select
@@ -23,6 +23,7 @@ from ..models import Clip, Video
 from ..schemas import ClipListItem, ClipListResponse, ClipResponse, ClipUpdate
 from ..services.media_signing import signed_query, verify_signed_query
 from ..services.r2_service import BUCKET_NAME_ENV, delete_r2_object, get_r2_client, r2_object_key_from_url
+from ..services import watermark_service
 
 router = APIRouter(prefix="/clips", tags=["clips"])
 
@@ -636,6 +637,20 @@ def list_clips(
     items: list[ClipListItem] = [_clip_list_item(clip, video_transcript) for clip, video_transcript in rows]
 
     return ClipListResponse(items=items, total=total, page=page, limit=limit, total_pages=total_pages)
+
+
+@router.get("/watermarks", summary="Listar marcas de agua del usuario")
+def list_watermarks(current_user: CurrentUser) -> list[dict[str, str]]:
+    return watermark_service.list_assets(current_user.id)
+
+
+@router.post("/watermarks", status_code=status.HTTP_201_CREATED, summary="Subir una imagen de marca de agua")
+async def upload_watermark(
+    current_user: CurrentUser,
+    image: UploadFile = File(...),
+) -> dict[str, str]:
+    data = await image.read(watermark_service.MAX_WATERMARK_BYTES + 1)
+    return watermark_service.store_asset(current_user.id, image.filename or "", image.content_type or "", data)
 
 
 @router.get(

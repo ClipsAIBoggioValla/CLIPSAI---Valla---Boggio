@@ -69,14 +69,22 @@ export default function RetrimEditorModal(props: RetrimEditorModalProps) {
             <RetrimStyleFields
               captionStyles={editor.options?.caption_styles ?? []}
               captionStyle={editor.captionStyle}
-              watermarkPath={editor.watermarkPath}
+              watermarkAssets={editor.watermarkAssets}
+              watermarkAssetId={editor.watermarkAssetId}
+              watermarkPosition={editor.watermarkPosition}
+              watermarkScale={editor.watermarkScale}
+              watermarkOpacity={editor.watermarkOpacity}
               enableHook={editor.enableHook}
               sfxMood={editor.sfxMood}
               retrimCount={editor.options?.retrim_count ?? 0}
               retrimLimit={editor.options?.retrim_limit ?? 3}
-              disabled={editor.saving}
+              disabled={editor.saving || editor.uploadingWatermark}
               onChangeCaptionStyle={editor.setCaptionStyle}
-              onChangeWatermark={editor.setWatermarkPath}
+              onChangeWatermarkAsset={editor.setWatermarkAssetId}
+              onChangeWatermarkPosition={editor.setWatermarkPosition}
+              onChangeWatermarkScale={editor.setWatermarkScale}
+              onChangeWatermarkOpacity={editor.setWatermarkOpacity}
+              onUploadWatermark={editor.uploadWatermark}
               onChangeHook={editor.setEnableHook}
               onChangeSfx={editor.setSfxMood}
             />
@@ -93,12 +101,12 @@ export default function RetrimEditorModal(props: RetrimEditorModalProps) {
               <button
                 type="button"
                 onClick={handleSubmit}
-                disabled={editor.saving || limitReached}
+                disabled={editor.saving || editor.uploadingWatermark || limitReached}
                 className="flex-1 btn-custom btn-custom-primary font-bold disabled:opacity-50 flex items-center justify-center gap-2"
               >
                 {editor.saving ? (
                   <><span className="h-3 w-3 animate-spin rounded-full border border-[var(--bg-sidebar)]/30 border-t-[var(--bg-sidebar)]" /> Renderizando...</>
-                ) : 'Aplicar cambios'}
+                ) : editor.uploadingWatermark ? 'Subiendo marca...' : 'Aplicar cambios'}
               </button>
             </div>
           </div>

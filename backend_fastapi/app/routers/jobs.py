@@ -1594,10 +1594,9 @@ def _validar_fuente_watermark_local(config: RenderConfig | None) -> None:
     """Limita paths locales a la carpeta de assets configurada, nunca paths arbitrarios."""
     if not config or not config.watermark or not config.watermark_path:
         return
-    allowed_root = os.getenv("CLIPSAI_BRAND_ASSETS_DIR", "").strip()
-    candidate = Path(config.watermark_path).resolve()
-    if not allowed_root or not candidate.is_relative_to(Path(allowed_root).resolve()) or not candidate.is_file():
-        raise HTTPException(status_code=422, detail="watermark_path debe ser un asset local habilitado.")
+    from ..services.watermark_service import validate_legacy_path
+
+    validate_legacy_path(config.watermark_path)
 
 
 def _aplicar_watermark_local(final_path: Path, config: RenderConfig | None, meta: dict) -> None:
@@ -1607,7 +1606,12 @@ def _aplicar_watermark_local(final_path: Path, config: RenderConfig | None, meta
         return
     from ..services.editor import overlay_watermark
 
-    overlay_watermark(final_path, watermark)
+    defaults = ("bottom_right", 0.204, 0.6)
+    options = (config.watermark_position, config.watermark_scale, config.watermark_opacity)
+    if options == defaults:
+        overlay_watermark(final_path, watermark)
+    else:
+        overlay_watermark(final_path, watermark, *options)
     meta["watermark_applied"] = True
 
 
@@ -2064,10 +2068,14 @@ def create_job_for_video(
     credits_exempt: bool = False,
 ) -> Job:
     """Crea el job y agenda el pipeline compartido con la subida directa."""
-    _validar_fuente_watermark_local(render_config)
     video = video or db.get(Video, video_id)
     if video is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Video no encontrado")
+    if render_config is not None:
+        from ..services.watermark_service import normalize_config
+
+        render_config = normalize_config(render_config, video.user_id)
+        _validar_fuente_watermark_local(render_config)
     duration = resolve_video_duration(video)
     metadata = {"render_config": render_config.model_dump(exclude_none=True)} if render_config else None
     job = Job(id=uuid.uuid4(), video_id=video_id, status=JobStatus.PENDING.value, progress=0, result_metadata=metadata)

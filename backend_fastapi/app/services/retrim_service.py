@@ -77,13 +77,32 @@ def retrim_meta(clip: Clip) -> dict[str, Any]:
     return dict(meta) if isinstance(meta, dict) else {}
 
 
+def _has_persisted_watermark(meta: dict[str, Any]) -> bool:
+    return "watermark_path" in meta or "watermark_asset_id" in meta
+
+
+def _watermark_enabled(meta: dict[str, Any]) -> bool:
+    return bool(meta.get("watermark_path") or meta.get("watermark_asset_id"))
+
+
+def _persist_watermark_updates(meta: dict[str, Any], updates: dict[str, Any]) -> None:
+    if _has_persisted_watermark(meta):
+        updates.update(
+            watermark_path=meta.get("watermark_path"),
+            watermark_asset_id=meta.get("watermark_asset_id"),
+            watermark=_watermark_enabled(meta),
+        )
+    for key in ("watermark_position", "watermark_scale", "watermark_opacity"):
+        if key in meta:
+            updates[key] = meta[key]
+
+
 def _persisted_render_updates(meta: dict[str, Any]) -> dict[str, Any]:
     updates: dict[str, Any] = {}
     style = meta.get("caption_style")
     if style in ass_generator.CAPTION_STYLES:
         updates["caption_style"] = style
-    if "watermark_path" in meta:
-        updates.update(watermark_path=meta.get("watermark_path"), watermark=bool(meta.get("watermark_path")))
+    _persist_watermark_updates(meta, updates)
     mood = meta.get("sfx_mood")
     if mood in ("tension", "impact", "transition", "none"):
         updates["sfx_mood"] = mood
@@ -509,19 +528,29 @@ def _scale_filter(width: int, height: int, fps: int) -> str:
     )
 
 
-def _overlay_filter(width: int, height: int, fps: int) -> str:
-    return (
-        f"[0:v]{_scale_filter(width, height, fps)}[base];"
-        "[1:v]scale=220:-1,format=rgba,colorchannelmixer=aa=0.6[wm];"
-        "[base][wm]overlay=W-w-24:H-h-48[outv]"
+def _overlay_filter(width: int, height: int, fps: int, config: RenderConfig | None = None) -> str:
+    config = config or RenderConfig()
+    return ffmpeg_service.build_watermark_filter(
+        width,
+        height,
+        config.watermark_position,
+        config.watermark_scale,
+        config.watermark_opacity,
+        _scale_filter(width, height, fps),
     )
 
 
-def _run_finalize(rendered: Path, final: Path, target: tuple[int, int, int], watermark: Path | None) -> None:
+def _run_finalize(
+    rendered: Path,
+    final: Path,
+    target: tuple[int, int, int],
+    watermark: Path | None,
+    config: RenderConfig | None = None,
+) -> None:
     width, height, fps = target
     cmd = ["ffmpeg", "-y", "-i", str(rendered)]
     if watermark:
-        cmd += ["-loop", "1", "-i", str(watermark), "-filter_complex", _overlay_filter(width, height, fps), "-map", "[outv]", "-map", "0:a?"]
+        cmd += ["-loop", "1", "-i", str(watermark), "-filter_complex", _overlay_filter(width, height, fps, config), "-map", "[outv]", "-map", "0:a?"]
     else:
         cmd += ["-vf", _scale_filter(width, height, fps)]
     cmd += ["-c:v", "libx264", "-preset", "ultrafast", "-crf", "18", "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart", str(final)]
@@ -551,7 +580,7 @@ def _finalize(rendered: Path, final: Path, config: RenderConfig) -> None:
     if watermark is None and target == (1080, 1920, 30) and _video_fps(rendered) == 30.0:
         os.replace(rendered, final)
         return
-    _run_finalize(rendered, final, target, watermark)
+    _run_finalize(rendered, final, target, watermark, config)
 
 
 def _default_clips_dir() -> Path:
@@ -635,6 +664,10 @@ def _apply_result(db: Any, clip: Clip, plan: RetrimPlan, output: Path) -> None:
                 "last_file": str(output),
                 "caption_style": plan.config.caption_style,
                 "watermark_path": plan.config.watermark_path,
+                "watermark_asset_id": plan.config.watermark_asset_id,
+                "watermark_position": plan.config.watermark_position,
+                "watermark_scale": plan.config.watermark_scale,
+                "watermark_opacity": plan.config.watermark_opacity,
                 "sfx_mood": plan.config.sfx_mood,
             },
         },
