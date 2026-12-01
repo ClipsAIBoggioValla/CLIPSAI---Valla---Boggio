@@ -424,11 +424,11 @@ class TestTrackB:
         transcripto = _transcript()
         contenido = words_to_ass(transcripto, style="karaoke_yellow")
         assert "[Script Info]" in contenido
-        assert "Dialogue" in contenido and "w3" in contenido
+        assert "Dialogue" in contenido and "W3" in contenido
 
         # estilo desconocido -> fallback silencioso al default
         fallback = words_to_ass(transcripto, style="estilo_inexistente")
-        assert "w0" in fallback
+        assert "W0" in fallback
 
         destino = tmp_path / "salida.ass"
         assert write_ass(transcripto, str(destino)) == str(destino)

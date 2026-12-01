@@ -6,6 +6,12 @@ from typing import Any, Dict, List, Literal, Optional
 
 from pydantic import BaseModel, Field, field_validator, model_validator
 
+from .caption_catalog import (
+    CAPTION_STYLE_IDS,
+    DEFAULT_CAPTION_STYLE,
+    canonical_caption_style,
+)
+
 
 class WordToken(BaseModel):
     word: str = Field(..., min_length=1, description="Palabra original respetando mayúsculas y signos si aplica")
@@ -83,16 +89,13 @@ class ViralClipCandidate(BaseModel):
     model_config = {"extra": "forbid"}
 
 
-class CaptionStyle(str, Enum):
-    karaoke_yellow = "karaoke_yellow"
-    neon_green = "neon_green"
-    minimal_white = "minimal_white"
+CaptionStyle = Enum("CaptionStyle", {style_id: style_id for style_id in CAPTION_STYLE_IDS}, type=str)
 
 
 class RenderConfig(BaseModel):
     caption_style: str = Field(
-        default="karaoke_yellow",
-        description="'karaoke_yellow', 'neon_green', 'minimal_white'",
+        default=DEFAULT_CAPTION_STYLE,
+        description=f"Una de: {', '.join(CAPTION_STYLE_IDS)}",
     )
     enable_auto_crop: bool = True
     watermark: bool = False
@@ -112,10 +115,10 @@ class RenderConfig(BaseModel):
     @field_validator("caption_style")
     @classmethod
     def validate_style(cls, v: str) -> str:
-        allowed = {"karaoke_yellow", "neon_green", "minimal_white"}
-        if v not in allowed:
-            raise ValueError(f"caption_style debe ser uno de {allowed}")
-        return v
+        style = canonical_caption_style(v, fallback=None)
+        if style is None:
+            raise ValueError(f"caption_style debe ser uno de {CAPTION_STYLE_IDS}")
+        return style
 
     @model_validator(mode="before")
     @classmethod

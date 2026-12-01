@@ -4,6 +4,13 @@ import logging
 from pathlib import Path
 from typing import NotRequired, TypedDict
 
+from backend.core.caption_catalog import (
+    CAPTION_STYLE_IDS,
+    DEFAULT_CAPTION_STYLE,
+    ass_style_row,
+    get_caption_style_for_ass_row,
+)
+
 # Banda del teaser estandarizado (issue #116) — misma constante que ffmpeg_service.
 HOOK_TEASER_MIN = 4.5
 HOOK_TEASER_MAX = 5.5
@@ -19,30 +26,14 @@ class SubtitleSegment(TypedDict):
     emoji: NotRequired[str | None]  # issue #117: emoji contextual del grupo
 
 
-ASS_STYLE_VERTICAL = (
-    "Arial,70,&H00FFFFFF,&H00000000,&H00000000,&H80000000,"
-    "1,0,0,0,100,100,0,0,1,4,2,2,40,40,280,1"
-)
-
-# Plantillas de subtítulos soportadas por RenderConfig.caption_style (Issue #121).
-# El valor es la fila completa de estilo ASS (V4+ Styles).
-ASS_STYLE_PRESETS = {
-    "karaoke_yellow": ASS_STYLE_VERTICAL,
-    "neon_green": (
-        "Arial,70,&H0000FF00,&H00000000,&H00000000,&H80000000,"
-        "1,0,0,0,100,100,0,0,1,4,2,2,40,40,280,1"
-    ),
-    "minimal_white": (
-        "Arial,58,&H00FFFFFF,&H00000000,&H00000000,&H80000000,"
-        "0,0,0,0,100,100,0,0,1,2,0,2,48,48,240,1"
-    ),
-}
-CAPTION_STYLES = tuple(ASS_STYLE_PRESETS)
+ASS_STYLE_VERTICAL = ass_style_row(DEFAULT_CAPTION_STYLE)
+ASS_STYLE_PRESETS = {style_id: ass_style_row(style_id) for style_id in CAPTION_STYLE_IDS}
+CAPTION_STYLES = CAPTION_STYLE_IDS
 
 
 def ass_style_for(caption_style: str | None) -> str:
     """Fila ASS de la plantilla pedida; cae en la vertical por defecto."""
-    return ASS_STYLE_PRESETS.get(caption_style or "", ASS_STYLE_VERTICAL)
+    return ass_style_row(caption_style)
 
 
 ASS_HEADER_TEMPLATE = (
@@ -75,8 +66,10 @@ def _format_ass_time(seconds: float) -> str:
     return f"{h}:{m:02d}:{s:05.2f}"
 
 
-def _sanitize_text(text: str) -> str:
-    t = (text or "").strip().upper()
+def _sanitize_text(text: str, uppercase: bool = True) -> str:
+    t = (text or "").strip()
+    if uppercase:
+        t = t.upper()
     if not t:
         return ""
     t = t.replace("\\", "\\\\")
@@ -132,10 +125,17 @@ def generate_ass_content(
     max_duration: float = 6.0,
 ) -> str:
     style_str = style or ASS_STYLE_VERTICAL
+    uppercase = get_caption_style_for_ass_row(style_str).uppercase
     header = ASS_HEADER_TEMPLATE.format(title=title or "clipsai", style=style_str)
     lines: list[str] = []
     for seg in segments:
-        line = _segment_to_dialogue(seg, min_duration=min_duration, max_duration=max_duration, max_chars_per_line=max_chars_per_line)
+        line = _segment_to_dialogue(
+            seg,
+            min_duration=min_duration,
+            max_duration=max_duration,
+            max_chars_per_line=max_chars_per_line,
+            uppercase=uppercase,
+        )
         if line is not None:
             lines.append(line)
     return header + "\n".join(lines)
@@ -185,7 +185,7 @@ def _prefijo_emoji(emoji: str | None) -> str:
     return f"{{\\fnNoto Color Emoji}}{seguro}{{\\fnDejaVu Sans}} "
 
 
-def _segment_to_dialogue(seg, *, min_duration, max_duration, max_chars_per_line):
+def _segment_to_dialogue(seg, *, min_duration, max_duration, max_chars_per_line, uppercase=True):
     """Línea 'Dialogue: ...' del segmento; None si se descarta."""
     campos = _campos_segmento(seg)
     if campos is None:
@@ -195,7 +195,7 @@ def _segment_to_dialogue(seg, *, min_duration, max_duration, max_chars_per_line)
     if end - start < 0.15:
         return None
     end = _end_limitado(start, end, min_duration, max_duration)
-    text = _sanitize_text(text_raw)
+    text = _sanitize_text(text_raw, uppercase=uppercase)
     if not text:
         return None
     wrapped = _wrap_text(text, max_chars=max_chars_per_line)

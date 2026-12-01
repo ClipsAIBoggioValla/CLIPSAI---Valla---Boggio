@@ -2,6 +2,7 @@ import type { CaptionStyle, SfxMood, WatermarkAsset, WatermarkPosition } from '@
 
 interface RetrimStyleFieldsProps {
   captionStyles: CaptionStyle[]
+  captionStyleLabels?: Partial<Record<CaptionStyle, string>>
   captionStyle: CaptionStyle
   watermarkAssets: WatermarkAsset[]
   watermarkAssetId: string
@@ -23,18 +24,6 @@ interface RetrimStyleFieldsProps {
   onChangeSfx: (value: SfxMood) => void
 }
 
-const CAPTION_LABELS: Partial<Record<CaptionStyle, string>> = {
-  karaoke_yellow: 'Karaoke amarillo',
-  neon_green: 'Neón verde',
-  minimal_white: 'Minimal blanco',
-}
-
-const KNOWN_STYLES = Object.keys(CAPTION_LABELS) as CaptionStyle[]
-
-function captionLabel(style: CaptionStyle): string {
-  return CAPTION_LABELS[style] ?? style
-}
-
 const SFX_LABELS: Record<SfxMood, string> = {
   transition: 'Transición',
   tension: 'Tensión',
@@ -44,12 +33,12 @@ const SFX_LABELS: Record<SfxMood, string> = {
 
 export default function RetrimStyleFields(props: RetrimStyleFieldsProps) {
   const {
-    captionStyles, captionStyle, watermarkAssets, watermarkAssetId, watermarkPosition, watermarkScale, watermarkOpacity,
+    captionStyles, captionStyleLabels, captionStyle, watermarkAssets, watermarkAssetId, watermarkPosition, watermarkScale, watermarkOpacity,
     enableHook, sfxMood, retrimCount, retrimLimit, disabled,
     onChangeCaptionStyle, onChangeWatermarkAsset, onChangeWatermarkPosition, onChangeWatermarkScale,
     onChangeWatermarkOpacity, onUploadWatermark, onChangeHook, onChangeSfx,
   } = props
-  const styles: CaptionStyle[] = captionStyles.length ? captionStyles : KNOWN_STYLES
+  const styles = captionStyles
   return (
     <div className="space-y-3">
       <div>
@@ -57,13 +46,11 @@ export default function RetrimStyleFields(props: RetrimStyleFieldsProps) {
         <select
           id="retrim-caption-style"
           value={captionStyle}
-          disabled={disabled}
+          disabled={disabled || styles.length === 0}
           onChange={(event) => onChangeCaptionStyle(event.target.value as CaptionStyle)}
           className="form-control-custom"
         >
-          {styles.map((style) => (
-            <option key={style} value={style}>{captionLabel(style)}</option>
-          ))}
+          {styles.map((style) => <option key={style} value={style}>{captionStyleLabels?.[style] ?? style}</option>)}
         </select>
       </div>
       <div>

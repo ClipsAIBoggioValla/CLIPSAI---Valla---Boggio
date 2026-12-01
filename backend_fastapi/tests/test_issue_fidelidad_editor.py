@@ -70,6 +70,11 @@ def test_options_expone_cues_estilos_y_sfx_por_defecto(client, db, user, tmp_pat
     assert response.status_code == 200, response.text
     body = response.json()
     assert body["caption_styles"] == ["karaoke_yellow", "neon_green", "minimal_white"]
+    assert body["caption_style_labels"] == {
+        "karaoke_yellow": "Karaoke amarillo",
+        "neon_green": "Neón verde",
+        "minimal_white": "Minimal blanco",
+    }
     assert body["sfx_mood"] == "transition"
     assert body["subtitles"] == [
         {"start": 10.0, "end": 20.0, "text": "hola mundo"},

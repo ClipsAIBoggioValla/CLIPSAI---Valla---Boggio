@@ -181,6 +181,7 @@ export interface RetrimOptions {
   retrim_count: number
   retrim_limit: number
   caption_styles: CaptionStyle[]
+  caption_style_labels?: Partial<Record<CaptionStyle, string>>
   default_caption_style: CaptionStyle
   has_hook: boolean
   watermark_asset_id: string | null
