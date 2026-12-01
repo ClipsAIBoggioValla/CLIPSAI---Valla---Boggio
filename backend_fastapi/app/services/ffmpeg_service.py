@@ -7,6 +7,8 @@ from pathlib import Path
 HOOK_TEASER_DURACION = 5.0      # objetivo: teaser de video de 5s en ambos caminos
 HOOK_TEASER_MIN = 4.5           # banda válida del teaser efectivo
 HOOK_TEASER_MAX = 5.5
+CLIP_DUR_MIN = 15.0             # banda de producto del clip con teaser (issue #2)
+CLIP_DUR_MAX = 60.0
 ZOOM_TEASER = 1.08              # zoom leve sobre la ventana del hook
 VOLUMEN_SFX = 0.13              # whoosh ≤ -18 dB respecto al diálogo
 SFX_DURACION = 0.9              # duración del whoosh generado con lavfi
@@ -406,8 +408,8 @@ def _exigir_rangos_hook(hook_dur: float, clip_dur: float, hook_start: float, hoo
     """
     if not (HOOK_TEASER_MIN < hook_dur < HOOK_TEASER_MAX):
         raise ValueError(f"Hook duracion {hook_dur:.3f}s debe estar estrictamente entre {HOOK_TEASER_MIN} y {HOOK_TEASER_MAX}s")
-    if not (15.0 <= clip_dur <= 60.0):
-        raise ValueError(f"Clip duracion {clip_dur:.1f}s debe ser 15-60s")
+    if not (CLIP_DUR_MIN <= clip_dur <= CLIP_DUR_MAX):
+        raise ValueError(f"Clip duracion {clip_dur:.1f}s debe ser {CLIP_DUR_MIN:.0f}-{CLIP_DUR_MAX:.0f}s")
     if not (0.0 <= hook_start < hook_end):
         raise ValueError(f"Rango de hook invalido: [{hook_start},{hook_end}]")
 
