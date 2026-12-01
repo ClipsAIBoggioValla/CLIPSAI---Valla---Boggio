@@ -1,6 +1,7 @@
 import type { CaptionStyle, SfxMood } from '@/types/api'
 
 interface RetrimStyleFieldsProps {
+  captionStyles: CaptionStyle[]
   captionStyle: CaptionStyle
   watermarkPath: string
   enableHook: boolean
@@ -14,10 +15,16 @@ interface RetrimStyleFieldsProps {
   onChangeSfx: (value: SfxMood) => void
 }
 
-const CAPTION_LABELS: Record<CaptionStyle, string> = {
+const CAPTION_LABELS: Partial<Record<CaptionStyle, string>> = {
   karaoke_yellow: 'Karaoke amarillo',
   neon_green: 'Neón verde',
   minimal_white: 'Minimal blanco',
+}
+
+const KNOWN_STYLES = Object.keys(CAPTION_LABELS) as CaptionStyle[]
+
+function captionLabel(style: CaptionStyle): string {
+  return CAPTION_LABELS[style] ?? style
 }
 
 const SFX_LABELS: Record<SfxMood, string> = {
@@ -29,9 +36,10 @@ const SFX_LABELS: Record<SfxMood, string> = {
 
 export default function RetrimStyleFields(props: RetrimStyleFieldsProps) {
   const {
-    captionStyle, watermarkPath, enableHook, sfxMood, retrimCount, retrimLimit, disabled,
+    captionStyles, captionStyle, watermarkPath, enableHook, sfxMood, retrimCount, retrimLimit, disabled,
     onChangeCaptionStyle, onChangeWatermark, onChangeHook, onChangeSfx,
   } = props
+  const styles: CaptionStyle[] = captionStyles.length ? captionStyles : KNOWN_STYLES
   return (
     <div className="space-y-3">
       <div>
@@ -43,8 +51,8 @@ export default function RetrimStyleFields(props: RetrimStyleFieldsProps) {
           onChange={(event) => onChangeCaptionStyle(event.target.value as CaptionStyle)}
           className="form-control-custom"
         >
-          {(Object.keys(CAPTION_LABELS) as CaptionStyle[]).map((style) => (
-            <option key={style} value={style}>{CAPTION_LABELS[style]}</option>
+          {styles.map((style) => (
+            <option key={style} value={style}>{captionLabel(style)}</option>
           ))}
         </select>
       </div>

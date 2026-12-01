@@ -23,6 +23,8 @@ from ..services.ffmpeg_service import probe_duration
 router = APIRouter(prefix="/clips", tags=["clips-retrim"])
 
 MAX_RANGE_SECONDS = 86_400.0
+_SFX_MOODS = ("tension", "impact", "transition", "none")
+_DEFAULT_SFX_MOOD = "transition"
 
 
 class SubtitleCue(BaseModel):
@@ -92,6 +94,7 @@ class RetrimOptionsResponse(BaseModel):
     default_caption_style: str
     has_hook: bool
     watermark_path: str | None = None
+    sfx_mood: str = _DEFAULT_SFX_MOOD
 
 
 def _job_of(db: DbSession, clip: Clip) -> Job | None:
@@ -179,6 +182,11 @@ def _safe_style(style: str | None) -> str:
     return style if style in CAPTION_STYLES else retrim_service.DEFAULT_CAPTION_STYLE
 
 
+def _safe_mood(mood: str | None) -> str:
+    """Mood persistido si es válido; 'transition' como fallback seguro."""
+    return mood if mood in _SFX_MOODS else _DEFAULT_SFX_MOOD
+
+
 @router.get(
     "/{clip_id}/retrim/options",
     response_model=RetrimOptionsResponse,
@@ -210,4 +218,5 @@ def retrim_options(
         default_caption_style=style,
         has_hook=bool(retrim_service.hook_window(clip)),
         watermark_path=meta.get("watermark_path"),
+        sfx_mood=_safe_mood(str(meta.get("sfx_mood") or "")),
     )

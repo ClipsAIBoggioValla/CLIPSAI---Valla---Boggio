@@ -67,6 +67,7 @@ export default function RetrimEditorModal(props: RetrimEditorModalProps) {
             </div>
 
             <RetrimStyleFields
+              captionStyles={editor.options?.caption_styles ?? []}
               captionStyle={editor.captionStyle}
               watermarkPath={editor.watermarkPath}
               enableHook={editor.enableHook}
