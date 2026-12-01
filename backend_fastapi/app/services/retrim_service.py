@@ -26,6 +26,10 @@ from typing import Any
 
 from fastapi import HTTPException
 
+from backend.core.caption_catalog import (
+    DEFAULT_CAPTION_STYLE as CATALOG_DEFAULT_CAPTION_STYLE,
+    canonical_caption_style,
+)
 from backend.core.schemas import RenderConfig
 
 from ..models import Clip, Job, Video
@@ -42,7 +46,7 @@ MAX_SUBTITLE_CUES = 500
 MAX_TEXT_CHARS = 20_000
 RETRIM_TAG = "_retrim"
 TMP_SUFFIX = ".retrim.tmp.mp4"
-DEFAULT_CAPTION_STYLE = "karaoke_yellow"
+DEFAULT_CAPTION_STYLE = CATALOG_DEFAULT_CAPTION_STYLE
 
 
 @dataclass(frozen=True)
@@ -99,8 +103,8 @@ def _persist_watermark_updates(meta: dict[str, Any], updates: dict[str, Any]) ->
 
 def _persisted_render_updates(meta: dict[str, Any]) -> dict[str, Any]:
     updates: dict[str, Any] = {}
-    style = meta.get("caption_style")
-    if style in ass_generator.CAPTION_STYLES:
+    style = canonical_caption_style(meta.get("caption_style"), fallback=None)
+    if style:
         updates["caption_style"] = style
     _persist_watermark_updates(meta, updates)
     mood = meta.get("sfx_mood")

@@ -12,12 +12,16 @@ from typing import Any
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field, model_validator
 
+from backend.core.caption_catalog import (
+    CAPTION_STYLE_IDS,
+    CAPTION_STYLE_LABELS,
+    canonical_caption_style,
+)
 from backend.core.schemas import RenderConfig
 
 from ..deps import CurrentUser, DbSession
 from ..models import Clip, Job, Video
 from ..services import retrim_service
-from ..services.ass_generator import CAPTION_STYLES
 from ..services.ffmpeg_service import probe_duration
 from ..services.watermark_service import normalize_config
 
@@ -93,6 +97,7 @@ class RetrimOptionsResponse(BaseModel):
     retrim_count: int
     retrim_limit: int
     caption_styles: list[str]
+    caption_style_labels: dict[str, str]
     default_caption_style: str
     has_hook: bool
     watermark_asset_id: str | None = None
@@ -193,7 +198,7 @@ def retrim_clip(
 
 
 def _safe_style(style: str | None) -> str:
-    return style if style in CAPTION_STYLES else retrim_service.DEFAULT_CAPTION_STYLE
+    return canonical_caption_style(style) or retrim_service.DEFAULT_CAPTION_STYLE
 
 
 def _safe_mood(mood: str | None) -> str:
@@ -228,7 +233,8 @@ def retrim_options(
         subtitles_text="\n".join(cue["text"] for cue in cues),
         retrim_count=retrim_service.retrim_count(clip),
         retrim_limit=retrim_service.max_retrims(),
-        caption_styles=list(CAPTION_STYLES),
+        caption_styles=list(CAPTION_STYLE_IDS),
+        caption_style_labels=CAPTION_STYLE_LABELS,
         default_caption_style=style,
         has_hook=bool(retrim_service.hook_for_window(clip, start, end)),
         watermark_asset_id=meta.get("watermark_asset_id"),
