@@ -128,12 +128,15 @@ def _load_owned_clip(db: DbSession, clip_id: str, user_id: Any) -> tuple[Clip, J
 
 def _plan_from_request(body: RetrimRequest, clip: Clip, source: Any, cues: list[dict[str, Any]]) -> retrim_service.RetrimPlan:
     config = body.effective_config()
-    hook = retrim_service.hook_window(clip) if config.enable_hook_teaser else None
+    start = float(body.start_time)
+    end = float(body.end_time)
+    hook = retrim_service.hook_for_window(clip, start, end) if config.enable_hook_teaser else None
+    retrim_service.validate_hook_band(end - start, hook)
     title = str(getattr(clip, "title", None) or "clipsai")
     return retrim_service.RetrimPlan(
         source=source,
-        start=float(body.start_time),
-        end=float(body.end_time),
+        start=start,
+        end=end,
         cues=cues,
         hook=hook,
         config=config,
@@ -216,7 +219,7 @@ def retrim_options(
         retrim_limit=retrim_service.max_retrims(),
         caption_styles=list(CAPTION_STYLES),
         default_caption_style=style,
-        has_hook=bool(retrim_service.hook_window(clip)),
+        has_hook=bool(retrim_service.hook_for_window(clip, start, end)),
         watermark_path=meta.get("watermark_path"),
         sfx_mood=_safe_mood(str(meta.get("sfx_mood") or "")),
     )

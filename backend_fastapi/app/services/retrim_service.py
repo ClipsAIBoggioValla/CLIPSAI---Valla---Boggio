@@ -36,6 +36,7 @@ logger = logging.getLogger(__name__)
 
 MIN_DURATION = 5.0
 MAX_DURATION = 90.0
+HOOK_MIN_OVERLAP = 1.0          # solape mínimo hook↔rango para conservar el teaser (issue #2)
 DEFAULT_MAX_RETRIMS = 3
 MAX_SUBTITLE_CUES = 500
 MAX_TEXT_CHARS = 20_000
@@ -414,6 +415,38 @@ def hook_window(clip: Clip) -> tuple[float, float] | None:
     return _valid_hook(_hook_times(hook))
 
 
+def _hook_solapa(hook: tuple[float, float], start: float, end: float) -> bool:
+    """True si el hook conserva contenido real dentro del nuevo rango."""
+    return min(hook[1], end) - max(hook[0], start) >= HOOK_MIN_OVERLAP
+
+
+def hook_for_window(clip: Clip, start: float, end: float) -> tuple[float, float] | None:
+    """Hook aplicado solo si sigue dentro del nuevo rango (issue #2).
+
+    Sin solape suficiente el teaser se omite (hook=None) en vez de forzarse
+    dentro del clip, lo que duplicaba el inicio/fin del re-trim.
+    """
+    hook = hook_window(clip)
+    if hook is None or not _hook_solapa(hook, start, end):
+        return None
+    return hook
+
+
+def validate_hook_band(duration: float, hook: tuple[float, float] | None) -> None:
+    """422 claro si el teaser sigue activo y la duración cae fuera de 15-60s."""
+    if hook is None:
+        return
+    if not (ffmpeg_service.CLIP_DUR_MIN <= duration <= ffmpeg_service.CLIP_DUR_MAX):
+        raise HTTPException(
+            status_code=422,
+            detail=(
+                f"Con teaser el clip debe durar {ffmpeg_service.CLIP_DUR_MIN:.0f}-"
+                f"{ffmpeg_service.CLIP_DUR_MAX:.0f}s (recibido: {duration:.1f}s). "
+                "Desactivá el teaser (enable_hook_teaser=false) o ajustá el rango."
+            ),
+        )
+
+
 def _write_ass(plan: RetrimPlan, output: Path) -> None:
     style = ass_generator.ass_style_for(plan.config.caption_style)
     if plan.hook:
@@ -535,7 +568,10 @@ def _render_pipeline(plan: RetrimPlan, output: Path) -> None:
         reframed = root / "reframed_9x16.mp4"
         ass_file = root / "subtitles.ass"
         burned = root / "burned.mp4"
-        _render_trimmed(plan, trimmed)
+        try:
+            _render_trimmed(plan, trimmed)
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=f"Rango o duración inválida para el render: {exc}") from exc
         editor.reframe_video(trimmed, reframed, aspect_ratio="9:16")
         _write_ass(plan, ass_file)
         ffmpeg_service.burn_subtitles(reframed, ass_file, burned)
