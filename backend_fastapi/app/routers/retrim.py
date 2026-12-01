@@ -61,11 +61,12 @@ class RetrimRequest(BaseModel):
         if self.end_time - self.start_time > retrim_service.MAX_DURATION:
             raise ValueError("Duración máxima 90s")
 
-    def effective_config(self) -> RenderConfig:
+    def effective_config(self, clip: Clip | None = None) -> RenderConfig:
         """RenderConfig explícito o uno construido con los campos legacy."""
         if self.render_config is not None:
             return self.render_config
-        return RenderConfig(enable_hook_teaser=self.enable_hook_teaser, sfx_mood=self.sfx_mood)
+        base = RenderConfig(enable_hook_teaser=self.enable_hook_teaser, sfx_mood=self.sfx_mood)
+        return retrim_service.config_con_persistidos(clip, base)
 
 
 class RetrimResponse(BaseModel):
@@ -127,7 +128,7 @@ def _load_owned_clip(db: DbSession, clip_id: str, user_id: Any) -> tuple[Clip, J
 
 
 def _plan_from_request(body: RetrimRequest, clip: Clip, source: Any, cues: list[dict[str, Any]]) -> retrim_service.RetrimPlan:
-    config = body.effective_config()
+    config = body.effective_config(clip)
     start = float(body.start_time)
     end = float(body.end_time)
     hook = retrim_service.hook_for_window(clip, start, end) if config.enable_hook_teaser else None

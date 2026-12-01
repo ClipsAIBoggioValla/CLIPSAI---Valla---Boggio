@@ -26,6 +26,7 @@ from ..database import SessionLocal
 from ..deps import CurrentUser, DbSession
 from ..models import Job, JobStatus, Video
 from ..schemas import JobResponse
+from ..services.ass_generator import ass_style_for
 from ..services.transcript_utils import parse_transcript_text_to_segments
 from ..services.credits_service import debit_job_credits, refund_job_credits, resolve_video_duration
 from ..services.credits_policy import is_credits_exempt
@@ -579,7 +580,13 @@ def _clip_titulo_desde_segmentos(segments: list[dict], clip_start: float, clip_e
     return clipped
 
 
-def _ass_teaser(clip_start: float, clip_end: float, segments: list[dict], hook_sel: tuple, ass_path_obj: Path, clip_title: str | None) -> None:
+def _call_with_style(renderer: Any, args: tuple, kwargs: dict, style: str | None) -> Any:
+    if style is None:
+        return renderer(*args, **kwargs)
+    return renderer(*args, **kwargs, style=style)
+
+
+def _ass_teaser(clip_start: float, clip_end: float, segments: list[dict], hook_sel: tuple, ass_path_obj: Path, clip_title: str | None, style: str | None = None) -> None:
     """ASS con hook: desplaza los subtítulos por el teaser antepuesto.
 
     La ventana se normaliza a ~5s (issue #116) para que el shift del ASS
@@ -595,29 +602,37 @@ def _ass_teaser(clip_start: float, clip_end: float, segments: list[dict], hook_s
         {"start": float(s["start"]), "end": float(s["end"]), "text": str(s["text"]), "emoji": s.get("emoji")}
         for s in segments
     ]
-    generate_hooked_ass(segs_for_ass, clip_start, clip_end, hs, he, ass_path_obj, title=clip_title or "clipsai")
+    _call_with_style(
+        generate_hooked_ass,
+        (segs_for_ass, clip_start, clip_end, hs, he, ass_path_obj),
+        {"title": clip_title or "clipsai"},
+        style,
+    )
     logger.info("[jobs] ASS hooked generado %s (hook %.1f-%.1f, teaser normalizado 5s)", ass_path_obj, hs, he)
 
 
-def _ass_simple(clip_start: float, clip_end: float, segments: list[dict], ass_path_obj: Path, clip_title: str | None) -> None:
+def _ass_simple(clip_start: float, clip_end: float, segments: list[dict], ass_path_obj: Path, clip_title: str | None, style: str | None = None) -> None:
     """ASS simple: subtítulos dentro de la ventana del clip."""
     clipped = _clip_titulo_desde_segmentos(segments, clip_start, clip_end)
     from ..services.ass_generator import write_ass_file
 
-    write_ass_file(clipped, ass_path_obj, title=clip_title or "clipsai")
+    _call_with_style(write_ass_file, (clipped, ass_path_obj), {"title": clip_title or "clipsai"}, style)
     logger.info("[jobs] ASS simple generado %s (%s segs)", ass_path_obj, len(clipped))
 
 
-def _generar_ass(clip_start: float, clip_end: float, segments: list[dict], hook_sel: tuple | None, hook_mode: str, clip_title: str | None) -> Path | None:
+def _generar_ass(clip_start: float, clip_end: float, segments: list[dict], hook_sel: tuple | None, hook_mode: str, clip_title: str | None, style: str | None = None) -> Path | None:
     """Prepara el archivo ASS (hooked o simple). None si la generación falla."""
     try:
         tmp_ass = tempfile.NamedTemporaryFile(suffix=".ass", delete=False)
         tmp_ass.close()
         ass_path_obj = Path(tmp_ass.name)
         if hook_sel and hook_mode == "teaser":
-            _ass_teaser(clip_start, clip_end, segments, hook_sel, ass_path_obj, clip_title)
+            renderer = _ass_teaser
+            args = (clip_start, clip_end, segments, hook_sel, ass_path_obj, clip_title)
         else:
-            _ass_simple(clip_start, clip_end, segments, ass_path_obj, clip_title)
+            renderer = _ass_simple
+            args = (clip_start, clip_end, segments, ass_path_obj, clip_title)
+        _call_with_style(renderer, args, {}, style)
         return ass_path_obj
     except Exception as e:
         logger.warning("[jobs] ASS generación fallo, continuará sin ASS: %s", e)
@@ -771,7 +786,9 @@ def _render_clip_with_ass_and_hook(
 
     # Preparar ASS
     hook_mode = _modo_de_hook(hook_sel)
-    ass_path_obj = _generar_ass(clip_start, clip_end, segments_con_emoji, hook_sel, hook_mode, clip_title) if segments_con_emoji else None
+    style = ass_style_for(render_config.caption_style) if render_config else None
+    ass_args = (clip_start, clip_end, segments_con_emoji, hook_sel, hook_mode, clip_title)
+    ass_path_obj = _call_with_style(_generar_ass, ass_args, {}, style) if segments_con_emoji else None
 
     # Construir el clip intermedio; todos los caminos pasan obligatoriamente por crop 9:16.
     try:
@@ -781,7 +798,8 @@ def _render_clip_with_ass_and_hook(
             reframed_path = temp_root / "reframed_9x16.mp4"
 
             # a) Recortar por timestamps (o componer primero el teaser y el clip).
-            _cortar_clip_intermedio(src, clip_start, clip_end, hook_sel, hook_mode, trimmed_path)
+            sfx_mood = render_config.sfx_mood if render_config else "transition"
+            _cortar_clip_intermedio(src, clip_start, clip_end, hook_sel, hook_mode, trimmed_path, sfx_mood)
 
             # b) Reencuadrar explícitamente a 9:16. Un error aborta el render, nunca usa 16:9.
             _exigir_trimmed_valido(trimmed_path)

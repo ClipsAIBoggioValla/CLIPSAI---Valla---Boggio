@@ -77,6 +77,25 @@ def retrim_meta(clip: Clip) -> dict[str, Any]:
     return dict(meta) if isinstance(meta, dict) else {}
 
 
+def _persisted_render_updates(meta: dict[str, Any]) -> dict[str, Any]:
+    updates: dict[str, Any] = {}
+    style = meta.get("caption_style")
+    if style in ass_generator.CAPTION_STYLES:
+        updates["caption_style"] = style
+    if "watermark_path" in meta:
+        updates.update(watermark_path=meta.get("watermark_path"), watermark=bool(meta.get("watermark_path")))
+    mood = meta.get("sfx_mood")
+    if mood in ("tension", "impact", "transition", "none"):
+        updates["sfx_mood"] = mood
+    return updates
+
+
+def config_con_persistidos(clip: Clip | None, base: RenderConfig) -> RenderConfig:
+    """Combina una config base con valores válidos persistidos en ``_retrim``."""
+    meta = retrim_meta(clip) if clip is not None else {}
+    return RenderConfig.model_validate({**base.model_dump(), **_persisted_render_updates(meta)})
+
+
 def retrim_count(clip: Clip) -> int:
     try:
         return max(0, int(retrim_meta(clip).get("count", 0)))

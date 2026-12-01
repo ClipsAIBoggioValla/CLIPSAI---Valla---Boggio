@@ -327,17 +327,18 @@ def _tags_ass_aplicado(tags: dict, segments: list[dict]) -> None:
     tags["has_ass"] = True
 
 
-def _tags_ass_re_render(tags: dict, meta: dict, enable_ass: bool, segments: list[dict]) -> None:
+def _tags_ass_re_render(tags: dict, meta: dict, enable_ass: bool, segments: list[dict], caption_style: str) -> None:
     """Mantiene la estructura legacy 'ass' según el toggle y el resultado del render."""
     if not enable_ass:
-        tags.pop("ass", None)
+        tags["ass"] = {"applied": False, "style": caption_style}
         tags["has_ass"] = False
         return
     if meta.get("ass_applied"):
         _tags_ass_aplicado(tags, segments)
+        tags["ass"]["style"] = caption_style
         return
     # enable_ass True pero ASS falló: mantener has_ass True y registrar error
-    tags["ass"] = {"applied": False, "reason": "ASS fallo, fallback sin subtítulos", "requested": True}
+    tags["ass"] = {"applied": False, "reason": "ASS fallo, fallback sin subtítulos", "requested": True, "style": caption_style}
     tags["has_ass"] = True
 
 
@@ -349,7 +350,7 @@ def _tags_dict(clip: Any) -> dict:
     return tags
 
 
-def _re_render_exitoso(db: Any, clip: Any, clip_id: uuid.UUID, out_path: str, meta: dict, enable_ass: bool, enable_hook: bool, segments: list[dict], hook_sel: tuple | None) -> None:
+def _re_render_exitoso(db: Any, clip: Any, clip_id: uuid.UUID, out_path: str, meta: dict, enable_ass: bool, enable_hook: bool, segments: list[dict], hook_sel: tuple | None, caption_style: str) -> None:
     """Persiste el resultado del re-render: storage, tags has_ass/has_hook y status ready."""
     clip.storage_path = out_path
     # Actualizar tags — FIX: actualizar explícitamente has_ass/has_hook = enable_* antes del commit (auditoría Parte 1)
@@ -358,7 +359,7 @@ def _re_render_exitoso(db: Any, clip: Any, clip_id: uuid.UUID, out_path: str, me
     tags["has_ass"] = bool(enable_ass)
     tags["has_hook"] = bool(enable_hook)
     _tags_hook_re_render(tags, meta, enable_hook, hook_sel)
-    _tags_ass_re_render(tags, meta, enable_ass, segments)
+    _tags_ass_re_render(tags, meta, enable_ass, segments, caption_style)
     tags["_render"] = meta.get("render", "re-render")
     tags["_re_render"] = {"enable_ass": enable_ass, "enable_hook": enable_hook, "at": __import__("datetime").datetime.utcnow().isoformat(), "out_path": out_path}
     clip.tags = tags
@@ -424,7 +425,7 @@ def _hook_efectivo_re_render(clip: Any, enable_hook: bool, hooks: list[dict], se
     return hook_sel if enable_hook else None
 
 
-def _renderizar_re_render(video: Any, clip: Any, enable_ass: bool, segments: list[dict], hook_sel: tuple | None) -> tuple[str, dict]:
+def _renderizar_re_render(video: Any, clip: Any, enable_ass: bool, segments: list[dict], hook_sel: tuple | None, render_config: Any) -> tuple[str, dict]:
     """Llama al renderer de jobs con los parámetros efectivos del re-render."""
     # Si enable_ass False, no pasar segmentos a render (evita ASS)
     segs_for_render = segments if enable_ass else []
@@ -442,6 +443,7 @@ def _renderizar_re_render(video: Any, clip: Any, enable_ass: bool, segments: lis
         clip.job_id,
         0,
         clip.title,
+        render_config=render_config,
     )
 
 
@@ -464,8 +466,17 @@ def _ejecutar_re_render(db: Any, clip_id: uuid.UUID, enable_ass: bool, enable_ho
     effective_hook = _hook_efectivo_re_render(clip, enable_hook, hooks, segments)
 
     try:
-        out_path, meta = _renderizar_re_render(video, clip, enable_ass, segments, effective_hook)
-        _re_render_exitoso(db, clip, clip_id, out_path, meta, enable_ass, enable_hook, segments, effective_hook)
+        from backend.core.schemas import RenderConfig
+        from ..models import Job
+        from ..routers.jobs import _render_config_de_job, _validar_fuente_watermark_local
+        from ..services.retrim_service import config_con_persistidos
+
+        job = db.get(Job, clip.job_id) if clip.job_id else None
+        base_config = _render_config_de_job(job) if job is not None else RenderConfig()
+        render_config = config_con_persistidos(clip, base_config)
+        _validar_fuente_watermark_local(render_config)
+        out_path, meta = _renderizar_re_render(video, clip, enable_ass, segments, effective_hook, render_config)
+        _re_render_exitoso(db, clip, clip_id, out_path, meta, enable_ass, enable_hook, segments, effective_hook, render_config.caption_style)
     except Exception as e:
         _re_render_fallido(db, clip, clip_id, e)
 
