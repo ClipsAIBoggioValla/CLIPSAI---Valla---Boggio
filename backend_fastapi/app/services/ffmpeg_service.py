@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import math
 import subprocess
 from pathlib import Path
@@ -33,6 +34,171 @@ ZOOM_MAX_BODY = 1.12
 ZOOM_RAMPA = 0.2               # 200ms de subida/bajada por pico
 ZOOM_TOP_K = 10                # máx. picos por clip (expresión acotada)
 ZOOM_FPS = 30                  # valor por defecto; el render puede pasar el FPS configurado
+
+
+def _fraction_matches(value: object, expected: int) -> bool:
+    """True si una tasa ffprobe coincide con el FPS requerido."""
+    try:
+        numerator, separator, denominator = str(value).partition("/")
+        return bool(separator) and math.isclose(float(numerator) / float(denominator), expected, abs_tol=0.001)
+    except (TypeError, ValueError, ZeroDivisionError):
+        return False
+
+
+def _probe_copy_streams(source: Path) -> dict | None:
+    """Lee contenedor y streams; None ante cualquier dato de probe incierto."""
+    command = [
+        "ffprobe", "-v", "error", "-show_entries",
+        "format=format_name:stream=codec_type,codec_name,codec_tag_string,width,height,pix_fmt,r_frame_rate,avg_frame_rate,sample_aspect_ratio,display_aspect_ratio,field_order,sample_rate,channels,bit_rate:stream_tags=rotate:stream_side_data=rotation",
+        "-of", "json", str(source),
+    ]
+    try:
+        result = subprocess.run(command, capture_output=True, text=True, timeout=15)
+        return json.loads(result.stdout) if result.returncode == 0 else None
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return None
+
+
+def _video_copy_codec_compatible(stream: dict, width: int, height: int) -> bool:
+    """Solo permite H.264 y píxel-format compatibles con el render MP4."""
+    if not _h264_mp4_compatible(stream):
+        return False
+    if stream.get("pix_fmt") != "yuv420p":
+        return False
+    return _video_dimensions_compatible(stream, width, height) and _video_geometry_compatible(stream)
+
+
+def _video_dimensions_compatible(stream: dict, width: int, height: int) -> bool:
+    """Exige dimensiones exactas de salida."""
+    return stream.get("width") == width and stream.get("height") == height
+
+
+def _h264_mp4_compatible(stream: dict) -> bool:
+    """Exige el codec y tag habituales de H.264 en MP4."""
+    return stream.get("codec_name") == "h264" and stream.get("codec_tag_string") == "avc1"
+
+
+def _video_geometry_compatible(stream: dict) -> bool:
+    """Exige SAR/DAR esperados, video progresivo y sin rotación pendiente."""
+    if stream.get("sample_aspect_ratio") != "1:1" or stream.get("display_aspect_ratio") != "9:16":
+        return False
+    if stream.get("field_order") != "progressive":
+        return False
+    return _video_rotation_compatible(stream)
+
+
+def _video_rotation_compatible(stream: dict) -> bool:
+    """Falla cerrado ante metadatos de rotación ausentes, inválidos o no nulos."""
+    tags = stream.get("tags", {})
+    side_data = stream.get("side_data_list", [])
+    if not isinstance(tags, dict):
+        return False
+    if not isinstance(side_data, list):
+        return False
+    if tags.get("rotate") not in (None, "0", 0):
+        return False
+    return _side_data_rotation_is_zero(side_data)
+
+
+def _side_data_rotation_is_zero(side_data: list) -> bool:
+    """True cuando cada bloque de side data informa rotación nula."""
+    return all(_rotation_side_data_is_zero(item) for item in side_data)
+
+
+def _rotation_side_data_is_zero(item: object) -> bool:
+    """Valida la rotación reportada en un bloque de side data."""
+    if not isinstance(item, dict):
+        return False
+    return item.get("rotation", 0) in (0, "0")
+
+
+def _video_copy_compatible(stream: dict, width: int, height: int, fps: int) -> bool:
+    """Solo permite H.264 MP4 con dimensiones y FPS exactos."""
+    if not _video_copy_codec_compatible(stream, width, height):
+        return False
+    return _fraction_matches(stream.get("r_frame_rate"), fps) and _fraction_matches(stream.get("avg_frame_rate"), fps)
+
+
+def _audio_stream_compatible(audio: dict) -> bool:
+    """True para AAC estéreo 48 kHz/192 kbps, como el encode activo."""
+    if audio.get("codec_name") != "aac" or audio.get("codec_tag_string") != "mp4a":
+        return False
+    return _audio_parameters_compatible(audio)
+
+
+def _audio_parameters_compatible(audio: dict) -> bool:
+    """Exige los parámetros de audio fijados por el render actual."""
+    return (
+        str(audio.get("sample_rate")) == "48000" and audio.get("channels") == 2
+        and str(audio.get("bit_rate")) == "192000"
+    )
+
+
+def _audio_copy_compatible(streams: list[dict]) -> bool:
+    """Permite audio ausente o AAC estéreo 48 kHz/192 kbps, como el encode activo."""
+    if not streams:
+        return True
+    if len(streams) != 1:
+        return False
+    return _audio_stream_compatible(streams[0])
+
+
+def _copy_container_compatible(source: Path, output: Path, probe: object) -> bool:
+    """Exige MP4 en origen/destino y un formato sondeado inequívoco."""
+    if not isinstance(probe, dict):
+        return False
+    format_info = probe.get("format")
+    if not isinstance(format_info, dict):
+        return False
+    return _mp4_paths(source, output) and "mp4" in str(format_info.get("format_name", ""))
+
+
+def _mp4_paths(source: Path, output: Path) -> bool:
+    """Los sufijos deben coincidir con el contenedor MP4 del probe."""
+    return source.suffix.lower() == ".mp4" and output.suffix.lower() == ".mp4"
+
+
+def _streams_are_dicts(streams: list) -> bool:
+    """Rechaza estructuras incompletas del resultado ffprobe."""
+    return all(isinstance(stream, dict) for stream in streams)
+
+
+def _streams_of_type(streams: list[dict], stream_type: str) -> list[dict]:
+    """Selecciona tracks de un tipo indicado."""
+    return [stream for stream in streams if stream.get("codec_type") == stream_type]
+
+
+def _copy_stream_groups(probe: dict) -> tuple[list[dict], list[dict]] | None:
+    """Acepta únicamente una pista de video, audio opcional y sin streams extra."""
+    streams = probe.get("streams")
+    if not isinstance(streams, list):
+        return None
+    if not _streams_are_dicts(streams):
+        return None
+    videos = _streams_of_type(streams, "video")
+    audios = _streams_of_type(streams, "audio")
+    if not _copy_streams_supported(streams, videos, audios):
+        return None
+    return videos, audios
+
+
+def _copy_streams_supported(streams: list[dict], videos: list[dict], audios: list[dict]) -> bool:
+    """Rechaza múltiples videos o cualquier stream adicional no tratado."""
+    if len(videos) != 1:
+        return False
+    return len(videos) + len(audios) == len(streams)
+
+
+def _stream_copy_compatible(source: Path, output: Path, width: int, height: int, fps: int) -> bool:
+    """Falla cerrado si el MP4 no coincide con los streams esperados de salida."""
+    probe = _probe_copy_streams(source)
+    if not _copy_container_compatible(source, output, probe):
+        return False
+    groups = _copy_stream_groups(probe)
+    if groups is None:
+        return False
+    videos, audios = groups
+    return _video_copy_compatible(videos[0], width, height, fps) and _audio_copy_compatible(audios)
 
 
 def _ventana_pico(t_pico: float, rampa: float = ZOOM_RAMPA) -> str:

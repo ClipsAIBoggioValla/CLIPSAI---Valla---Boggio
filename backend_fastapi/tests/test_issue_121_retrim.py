@@ -84,6 +84,21 @@ def test_retrim_actualiza_clip_y_preserva_publicacion(client, db, user, tmp_path
     assert clip.tags["ass"]["style"] == "neon_green"
 
 
+def test_retrim_acepta_payload_legacy_sin_render_config(client, db, user, tmp_path, monkeypatch) -> None:
+    _patch_probe(monkeypatch)
+    monkeypatch.setattr(retrim_service, "_render_pipeline", _fake_render)
+    _source, _clip_file, _video, _job, clip = _seed(db, user, tmp_path)
+
+    response = client.post(
+        f"/clips/{clip.id}/retrim",
+        json={"start_time": 12.0, "end_time": 40.0, "enable_hook_teaser": False},
+    )
+
+    assert response.status_code == 200, response.text
+    assert response.json()["retrim_count"] == 1
+    assert response.json()["caption_style"] == retrim_service.DEFAULT_CAPTION_STYLE
+
+
 def test_retrim_limite_de_ediciones(client, db, user, tmp_path, monkeypatch) -> None:
     _patch_probe(monkeypatch)
     _source, _clip_file, _video, _job, clip = _seed(

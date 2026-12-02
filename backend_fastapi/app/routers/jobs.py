@@ -785,6 +785,7 @@ def _reframar_y_quemar(
     reframe_video(
         trimmed_path, reframed_path, aspect_ratio="9:16", picos=zoom_peaks, layout=layout,
         width=width, height=height, fps=config.fps,
+        allow_stream_copy=_stream_copy_sin_transforms(ass_path_obj, config),
     )
     meta["aspect_ratio"] = "9:16"
 
@@ -795,6 +796,18 @@ def _reframar_y_quemar(
         meta["render"],
         final_path,
     )
+
+
+def _stream_copy_sin_transforms(ass_path_obj: Path | None, config: RenderConfig) -> bool:
+    """Autoriza copia directa solo cuando no quedan filtros de salida pendientes."""
+    if ass_path_obj and ass_path_obj.is_file():
+        return False
+    return not _config_has_pending_filters(config)
+
+
+def _config_has_pending_filters(config: RenderConfig) -> bool:
+    """Detecta transformaciones adicionales declaradas en RenderConfig."""
+    return bool(config.watermark or config.outro_path or config.loudnorm_enabled)
 
 
 def _modo_de_hook(hook_sel: tuple | None) -> str:

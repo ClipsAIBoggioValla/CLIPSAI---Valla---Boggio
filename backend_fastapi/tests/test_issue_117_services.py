@@ -6,6 +6,7 @@ Cubre los servicios FastAPI (`ass_generator`, `ffmpeg_service`, `editor`,
 
 from __future__ import annotations
 
+import json
 import uuid
 from pathlib import Path
 from types import SimpleNamespace
@@ -125,7 +126,6 @@ class TestEditorReframe:
         salida = tmp_path / "out.mp4"
         ok = SimpleNamespace(returncode=0, stdout="1080x1920", stderr="")
         with (
-            patch.object(editor, "_copiar_si_ya_vertical", return_value=False),
             patch.object(editor, "_ejecutar_ffmpeg_reframe", return_value=ok) as ejecutar,
             patch.object(editor, "_validar_salida_reframe"),
             patch.object(editor, "_sondear_salida", return_value=ok),
@@ -134,6 +134,83 @@ class TestEditorReframe:
             resultado = editor.reframe_video(origen, salida, picos=[0.5, 2.0])
         assert resultado == str(salida)
         assert ejecutar.call_args.args[3] == [0.5, 2.0]
+
+    def test_stream_copy_exige_permiso_y_mp4_compatible(self, tmp_path: Path, monkeypatch) -> None:
+        source, output = tmp_path / "in.mp4", tmp_path / "out.mp4"
+        probe = {
+            "format": {"format_name": "mov,mp4,m4a"},
+            "streams": [
+                {"codec_type": "video", "codec_name": "h264", "codec_tag_string": "avc1",
+                 "width": 1080, "height": 1920, "pix_fmt": "yuv420p",
+                 "r_frame_rate": "30/1", "avg_frame_rate": "30/1",
+                 "sample_aspect_ratio": "1:1", "display_aspect_ratio": "9:16",
+                 "field_order": "progressive"},
+                {"codec_type": "audio", "codec_name": "aac", "codec_tag_string": "mp4a",
+                 "sample_rate": "48000", "channels": 2, "bit_rate": "192000"},
+            ],
+        }
+        monkeypatch.setattr(
+            ffmpeg_service.subprocess, "run",
+            lambda *args, **kwargs: SimpleNamespace(returncode=0, stdout=json.dumps(probe)),
+        )
+        assert not editor._puede_copiar_vertical(source, output, None, "single_9_16", 1080, 1920, 30, False)
+        assert editor._puede_copiar_vertical(source, output, None, "single_9_16", 1080, 1920, 30, True)
+        probe["streams"][0]["codec_name"] = "hevc"
+        assert not ffmpeg_service._stream_copy_compatible(source, output, 1080, 1920, 30)
+        probe["streams"][0]["codec_name"] = "h264"
+        probe["streams"].append({"codec_type": "subtitle", "codec_name": "mov_text"})
+        assert not ffmpeg_service._stream_copy_compatible(source, output, 1080, 1920, 30)
+        probe["streams"].pop()
+        probe["streams"][0]["tags"] = {"rotate": "90"}
+        assert not ffmpeg_service._stream_copy_compatible(source, output, 1080, 1920, 30)
+
+    def test_stream_copy_directo_copia_solo_con_opcion_explicita(self, tmp_path: Path, monkeypatch) -> None:
+        source, output = tmp_path / "in.mp4", tmp_path / "out.mp4"
+        source.write_bytes(b"valid-mp4-fixture")
+        monkeypatch.setattr(ffmpeg_service, "_stream_copy_compatible", lambda *args: True)
+
+        assert editor.reframe_video(source, output, allow_stream_copy=True) == str(output)
+        assert output.read_bytes() == source.read_bytes()
+
+    def test_stream_copy_incompatible_fuerza_reencode(self, tmp_path: Path, monkeypatch) -> None:
+        source, output = tmp_path / "in.mp4", tmp_path / "out.mp4"
+        source.write_bytes(b"unsupported-codec-fixture")
+        ejecutar = patch.object(
+            editor, "_ejecutar_ffmpeg_reframe", return_value=SimpleNamespace(returncode=0),
+        )
+        monkeypatch.setattr(ffmpeg_service, "_stream_copy_compatible", lambda *args: False)
+        monkeypatch.setattr(editor, "_detectar_trayectoria_editor", lambda _source: [])
+        monkeypatch.setattr(editor, "_validar_salida_reframe", lambda _output: None)
+        monkeypatch.setattr(editor, "_sondear_salida", lambda _output: SimpleNamespace())
+        monkeypatch.setattr(editor, "_validar_dimensiones_salida", lambda *args: None)
+
+        with ejecutar as render:
+            assert editor.reframe_video(source, output, allow_stream_copy=True) == str(output)
+
+        render.assert_called_once()
+
+    @pytest.mark.parametrize("output_suffix", [".mkv", ".mov"])
+    def test_stream_copy_rechaza_contenedor_salida_distinto(self, tmp_path: Path, output_suffix: str) -> None:
+        assert not ffmpeg_service._stream_copy_compatible(
+            tmp_path / "in.mp4", tmp_path / f"out{output_suffix}", 1080, 1920, 30,
+        )
+
+    def test_stream_copy_se_desactiva_si_hay_overlays_pendientes(self, tmp_path: Path) -> None:
+        config = SimpleNamespace(watermark=False, outro_path=None, loudnorm_enabled=False)
+        ass_path = tmp_path / "captions.ass"
+        ass_path.write_text("ASS", encoding="utf-8")
+
+        assert jobs_router._stream_copy_sin_transforms(None, config)
+        assert not jobs_router._stream_copy_sin_transforms(ass_path, config)
+        assert not jobs_router._stream_copy_sin_transforms(
+            None, SimpleNamespace(watermark=True, outro_path=None, loudnorm_enabled=False),
+        )
+        assert not jobs_router._stream_copy_sin_transforms(
+            None, SimpleNamespace(watermark=False, outro_path="outro.mp4", loudnorm_enabled=False),
+        )
+        assert not jobs_router._stream_copy_sin_transforms(
+            None, SimpleNamespace(watermark=False, outro_path=None, loudnorm_enabled=True),
+        )
 
 
 # ------------------------------------------------------------------ claude_service

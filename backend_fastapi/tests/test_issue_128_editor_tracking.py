@@ -89,6 +89,8 @@ def test_editor_fallback_centra_crop_si_no_hay_rostros() -> None:
     filtro = editor._filtro_reframe(trayectoria=None)
     assert filtro.startswith("crop='if(gt(iw/ih,9/16)")
     assert "zoompan" not in filtro
+    assert "if(lt(t," not in filtro
+    assert filtro.endswith(",setsar=1")
 
 
 def test_editor_crop_interpola_trayectoria() -> None:
@@ -116,7 +118,7 @@ def test_crop_tracking_dinamico_sin_eval_y_salida_v_en_reframe_video(tmp_path, m
     monkeypatch.setattr(editor, "_ejecutar_ffmpeg_reframe", ejecutar)
     monkeypatch.setattr(editor, "_validar_salida_reframe", lambda path: None)
     monkeypatch.setattr(editor, "_sondear_salida", lambda path: types.SimpleNamespace())
-    monkeypatch.setattr(editor, "_validar_dimensiones_salida", lambda path, probe: None)
+    monkeypatch.setattr(editor, "_validar_dimensiones_salida", lambda *args: None)
 
     assert editor.reframe_video(source, output, layout="podcast_split") == str(output)
     assert ":0,scale=1080:1920" in capturado["grafo"]
