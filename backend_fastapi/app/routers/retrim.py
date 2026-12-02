@@ -13,8 +13,12 @@ from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field, model_validator
 
 from backend.core.caption_catalog import (
+    CAPTION_ANIMATION_IDS,
+    CAPTION_ANIMATION_LABELS,
     CAPTION_STYLE_IDS,
     CAPTION_STYLE_LABELS,
+    DEFAULT_CAPTION_ANIMATION,
+    canonical_caption_animation,
     canonical_caption_style,
 )
 from backend.core.schemas import RenderConfig
@@ -32,12 +36,25 @@ _SFX_MOODS = ("tension", "impact", "transition", "none")
 _DEFAULT_SFX_MOOD = "transition"
 
 
+class SubtitleWord(BaseModel):
+    start: float = Field(..., ge=0)
+    end: float = Field(..., ge=0)
+    text: str = Field(..., min_length=1, max_length=100)
+
+    @model_validator(mode="after")
+    def _valid_range(self) -> "SubtitleWord":
+        if self.end <= self.start:
+            raise ValueError("end debe ser > start")
+        return self
+
+
 class SubtitleCue(BaseModel):
     """Cue de subtítulo en tiempo absoluto del video fuente."""
 
     start: float = Field(..., ge=0, description="Inicio absoluto en segundos")
     end: float = Field(..., ge=0, description="Fin absoluto en segundos")
     text: str = Field(..., min_length=1, max_length=500)
+    words: list[SubtitleWord] | None = Field(default=None, max_length=100)
 
     @model_validator(mode="after")
     def _valid_range(self) -> "SubtitleCue":
@@ -99,6 +116,9 @@ class RetrimOptionsResponse(BaseModel):
     caption_styles: list[str]
     caption_style_labels: dict[str, str]
     default_caption_style: str
+    caption_animations: list[str]
+    caption_animation_labels: dict[str, str]
+    default_caption_animation: str
     has_hook: bool
     watermark_asset_id: str | None = None
     watermark_position: str = "bottom_right"
@@ -201,6 +221,10 @@ def _safe_style(style: str | None) -> str:
     return canonical_caption_style(style) or retrim_service.DEFAULT_CAPTION_STYLE
 
 
+def _safe_animation(animation: str | None) -> str:
+    return canonical_caption_animation(animation) or DEFAULT_CAPTION_ANIMATION
+
+
 def _safe_mood(mood: str | None) -> str:
     """Mood persistido si es válido; 'transition' como fallback seguro."""
     return mood if mood in _SFX_MOODS else _DEFAULT_SFX_MOOD
@@ -223,6 +247,7 @@ def retrim_options(
     cues = retrim_service.options_cues(clip, job, video, (start, end))
     meta = retrim_service.retrim_meta(clip)
     style = _safe_style(str(meta.get("caption_style") or ""))
+    animation = _safe_animation(str(meta.get("caption_animation") or ""))
     return RetrimOptionsResponse(
         clip_id=str(clip.id),
         start_time=start,
@@ -236,6 +261,9 @@ def retrim_options(
         caption_styles=list(CAPTION_STYLE_IDS),
         caption_style_labels=CAPTION_STYLE_LABELS,
         default_caption_style=style,
+        caption_animations=list(CAPTION_ANIMATION_IDS),
+        caption_animation_labels=CAPTION_ANIMATION_LABELS,
+        default_caption_animation=animation,
         has_hook=bool(retrim_service.hook_for_window(clip, start, end)),
         watermark_asset_id=meta.get("watermark_asset_id"),
         watermark_position=str(meta.get("watermark_position") or "bottom_right"),

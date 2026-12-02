@@ -33,7 +33,15 @@ def _seed(db: Any, user: Any, tmp_path: Path, **clip_overrides: Any) -> Any:
     job = make_job(
         video.id,
         result_metadata={"transcription_segments": [
-            {"start": 10.0, "end": 20.0, "text": "hola mundo"},
+            {
+                "start": 10.0,
+                "end": 20.0,
+                "text": "hola mundo",
+                "words": [
+                    {"start": 10.2, "end": 10.7, "text": "hola"},
+                    {"start": 11.0, "end": 11.5, "text": "mundo"},
+                ],
+            },
             {"start": 20.0, "end": 30.0, "text": "esto es clipsai"},
         ]},
     )
@@ -76,9 +84,19 @@ def test_options_expone_cues_estilos_y_sfx_por_defecto(client, db, user, tmp_pat
         "minimal_white": "Minimal blanco",
     }
     assert body["sfx_mood"] == "transition"
+    assert body["caption_animations"] == ["none", "word_pop", "karaoke"]
+    assert body["default_caption_animation"] == "none"
     assert body["subtitles"] == [
-        {"start": 10.0, "end": 20.0, "text": "hola mundo"},
-        {"start": 20.0, "end": 30.0, "text": "esto es clipsai"},
+        {
+            "start": 10.0,
+            "end": 20.0,
+            "text": "hola mundo",
+            "words": [
+                {"start": 10.2, "end": 10.7, "text": "hola"},
+                {"start": 11.0, "end": 11.5, "text": "mundo"},
+            ],
+        },
+        {"start": 20.0, "end": 30.0, "text": "esto es clipsai", "words": None},
     ]
     assert body["subtitles_text"] == "hola mundo\nesto es clipsai"
 
@@ -162,6 +180,33 @@ def test_sfx_mood_persiste_y_vuelve_en_options(client, db, user, tmp_path, monke
     options = client.get(f"/clips/{clip.id}/retrim/options")
     assert options.status_code == 200, options.text
     assert options.json()["sfx_mood"] == "impact"
+
+
+def test_animacion_y_palabras_persisten_en_retrim(client, db, user, tmp_path, monkeypatch) -> None:
+    captured: list = []
+    _patch_pipeline(monkeypatch, captured)
+    clip = _seed(db, user, tmp_path)
+    cue_words = [
+        {"start": 12.2, "end": 12.7, "text": "hola"},
+        {"start": 13.0, "end": 13.4, "text": "mundo"},
+    ]
+
+    response = client.post(
+        f"/clips/{clip.id}/retrim",
+        json={
+            "start_time": 12.0,
+            "end_time": 40.0,
+            "subtitle_cues": [{"start": 12.0, "end": 20.0, "text": "hola mundo", "words": cue_words}],
+            "render_config": {"caption_animation": "word_pop"},
+        },
+    )
+
+    assert response.status_code == 200, response.text
+    assert captured[0].config.caption_animation == "word_pop"
+    assert captured[0].cues[0]["words"] == cue_words
+    assert clip.tags["_retrim"]["caption_animation"] == "word_pop"
+    options = client.get(f"/clips/{clip.id}/retrim/options")
+    assert options.json()["default_caption_animation"] == "word_pop"
 
 
 def test_options_sfx_mood_invalido_cae_a_transition(client, db, user, tmp_path, monkeypatch) -> None:

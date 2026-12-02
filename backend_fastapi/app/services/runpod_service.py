@@ -191,7 +191,34 @@ def _segmento_con_tiempos(seg: dict, text: str) -> dict[str, Any] | None:
         return None
     if start < 0 or end <= start:
         return None
-    return {"start": round(start, 2), "end": round(end, 2), "text": text}
+    normalized = {"start": round(start, 2), "end": round(end, 2), "text": text}
+    words = _normalizar_palabras(seg.get("words"), start, end)
+    if words:
+        normalized["words"] = words
+    return normalized
+
+
+def _normalizar_palabras(words: Any, start: float, end: float) -> list[dict[str, Any]]:
+    if not isinstance(words, list):
+        return []
+    return [
+        normalized
+        for word in words
+        if (normalized := _normalizar_palabra(word, start, end)) is not None
+    ]
+
+
+def _normalizar_palabra(word: Any, start: float, end: float) -> dict[str, Any] | None:
+    if not isinstance(word, dict):
+        return None
+    try:
+        word_start, word_end = float(word["start"]), float(word["end"])
+    except (KeyError, TypeError, ValueError):
+        return None
+    text = str(word.get("text") or word.get("word") or "").strip()
+    if not text or not start <= word_start < word_end <= end:
+        return None
+    return {"start": word_start, "end": word_end, "text": text}
 
 
 def _segmento_con_timestamp(seg: dict, text: str, i: int, segments: list) -> dict[str, Any] | None:
