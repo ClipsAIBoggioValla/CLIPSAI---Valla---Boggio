@@ -28,74 +28,36 @@ def _validar_reframe_entrada(source: Path, aspect_ratio: str) -> None:
         raise RuntimeError(f"No se puede aplicar crop 9:16: video de entrada no encontrado: {source}")
 
 
-def _dimensiones_ffprobe(source: Path) -> str | None:
-    """Dimensiones 'WxH' del stream de video; None si no se pudo sondear."""
-    probe_cmd = [
-        "ffprobe", "-v", "error",
-        "-select_streams", "v:0",
-        "-show_entries", "stream=width,height",
-        "-of", "csv=p=0:s=x",
-        str(source),
-    ]
-    probe = subprocess.run(probe_cmd, capture_output=True, text=True, timeout=30)
-    if probe.returncode == 0 and probe.stdout.strip():
-        return probe.stdout.strip()
-    return None
-
-
-def _dimensiones_o_aviso(source: Path) -> str | None:
-    """Dimensiones del input; loguea aviso si ffprobe falla."""
-    try:
-        return _dimensiones_ffprobe(source)
-    except Exception as probe_err:
-        logger.warning("[editor] no se pudo verificar dimensiones del input: %s", probe_err)
-        return None
-
-
-def _fps_video(source: Path) -> float | None:
-    """FPS del stream principal; None si ffprobe no puede determinarlo."""
-    try:
-        probe = subprocess.run(
-            ["ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries", "stream=r_frame_rate", "-of", "default=nw=1:nk=1", str(source)],
-            capture_output=True, text=True, timeout=10,
-        )
-        numerator, _, denominator = probe.stdout.strip().partition("/")
-        return float(numerator) / float(denominator or 1) if probe.returncode == 0 else None
-    except (OSError, ValueError, subprocess.SubprocessError):
-        return None
-
-
-def _copiar_si_ya_vertical(source: Path, output: Path) -> bool:
-    """Copia tal cual si el video ya es 1080x1920. False si no."""
-    dims = _dimensiones_o_aviso(source)
-    if dims is None:
-        return False
-    logger.info("[editor] reframe_video input dimensions: %s (%s)", source.name, dims)
-    if dims == f"{OUTPUT_WIDTH}x{OUTPUT_HEIGHT}":
-        logger.info("[editor] reframe_video: video ya es %dx%d, copiando tal cual", OUTPUT_WIDTH, OUTPUT_HEIGHT)
-        import shutil
-        shutil.copy2(str(source), str(output))
-        return True
-    return False
-
-
 def _puede_copiar_vertical(
-    source: Path, picos: list[float] | None, layout: str, width: int, height: int, fps: int,
+    source: Path, output: Path, picos: list[float] | None, layout: str,
+    width: int, height: int, fps: int, allow_stream_copy: bool,
 ) -> bool:
-    """Evita re-encode solo si el archivo ya cumple el formato de salida solicitado."""
-    if layout != "single_9_16" or picos or (width, height) != (OUTPUT_WIDTH, OUTPUT_HEIGHT):
+    """Evita re-encode solo con permiso explícito y probe compatible completo."""
+    if not allow_stream_copy:
         return False
-    return _fps_video(source) == fps
+    if picos or not _salida_vertical_estandar(layout, width, height):
+        return False
+    from .ffmpeg_service import _stream_copy_compatible
+
+    return _stream_copy_compatible(source, output, width, height, fps)
+
+
+def _salida_vertical_estandar(layout: str, width: int, height: int) -> bool:
+    """True solo para salida single 9:16 en resolución estándar."""
+    return layout == "single_9_16" and (width, height) == (OUTPUT_WIDTH, OUTPUT_HEIGHT)
 
 
 def _copiar_vertical_si_posible(
     source: Path, output: Path, picos: list[float] | None, layout: str,
-    width: int, height: int, fps: int,
+    width: int, height: int, fps: int, allow_stream_copy: bool,
 ) -> bool:
-    """Copia una fuente vertical sin filtros solo si ya cumple toda la config."""
-    if not _puede_copiar_vertical(source, picos, layout, width, height, fps):
+    """Copia una fuente vertical sin filtros solo si codec/container también son seguros."""
+    if not _puede_copiar_vertical(source, output, picos, layout, width, height, fps, allow_stream_copy):
         return False
-    return _copiar_si_ya_vertical(source, output)
+    import shutil
+
+    shutil.copy2(str(source), str(output))
+    return True
 
 
 def _filtro_reframe(
@@ -511,6 +473,7 @@ def reframe_video(
     width: int = OUTPUT_WIDTH,
     height: int = OUTPUT_HEIGHT,
     fps: int = 30,
+    allow_stream_copy: bool = False,
 ) -> str:
     """Recorta al centro y escala el video a 1080x1920; nunca devuelve el original.
 
@@ -525,7 +488,7 @@ def reframe_video(
     output.parent.mkdir(parents=True, exist_ok=True)
 
     # Verificar dimensiones del video de entrada
-    if _copiar_vertical_si_posible(source, output, picos, layout, width, height, fps):
+    if _copiar_vertical_si_posible(source, output, picos, layout, width, height, fps, allow_stream_copy):
         return str(output)
 
     inicio_deteccion = time.perf_counter()
