@@ -3,6 +3,12 @@ node_modules/
 .env.local
 frontend_react/.env
 
+# Artefactos locales del Stripe CLI y copias de entorno (pueden contener secretos)
+/env
+/stripe
+/stripe.cmd
+/stripe.ps1
+
 # Build artifacts
 dist/
 archive/backend_express/dist/

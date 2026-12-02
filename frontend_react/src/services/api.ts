@@ -110,6 +110,15 @@ export const billingService = {
   getPurchases(): Promise<import('@/types/api').PurchaseRead[]> {
     return http.get<import('@/types/api').PurchaseRead[]>('/billing/purchases')
   },
+  getSubscription(): Promise<import('@/types/api').SubscriptionRead | null> {
+    return http.get<import('@/types/api').SubscriptionRead | null>('/billing/subscription')
+  },
+  openPortal(): Promise<import('@/types/api').CheckoutResponse> {
+    return request<import('@/types/api').CheckoutResponse>('/billing/portal', { method: 'POST' })
+  },
+  cancelSubscription(): Promise<{ provider: string; status: string }> {
+    return request<{ provider: string; status: string }>('/billing/cancel', { method: 'POST' })
+  },
 }
 
 export const metricsService = {

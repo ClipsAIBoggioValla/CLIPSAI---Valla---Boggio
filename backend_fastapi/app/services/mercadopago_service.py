@@ -91,6 +91,153 @@ def create_checkout_preference(user_id: Any, plan: str, success_url: str | None 
     return _mp_checkout_result(response, plan_id, credits)
 
 
+def _mp_plan_amount(plan_id: str) -> float:
+    settings = _settings()
+    mapping = {"creator": settings.mercadopago_creator_amount, "pro": settings.mercadopago_pro_amount}
+    return float(mapping[plan_id])
+
+
+def _mp_preapproval_body(user_id: Any, plan_id: str, success_url: str | None) -> dict[str, Any]:
+    base = _frontend_url()
+    return {
+        "reason": f"ClipsAI {plan_id.capitalize()}",
+        "external_reference": str(user_id),
+        "back_url": success_url if success_url else f"{base}/billing?status=success",
+        "status": "pending",
+        "auto_recurring": {
+            "frequency": 1,
+            "frequency_type": "months",
+            "transaction_amount": _mp_plan_amount(plan_id),
+            "currency_id": _settings().mercadopago_currency.upper(),
+        },
+    }
+
+
+def create_subscription_preapproval(
+    user_id: Any, plan: str, success_url: str | None = None, failure_url: str | None = None,
+) -> dict[str, Any]:
+    settings = _settings()
+    plan_id = normalize_plan(plan)
+    if plan_id == "free":
+        raise RuntimeError("El plan Free no requiere checkout.")
+    if not settings.mercadopago_access_token:
+        raise RuntimeError("MercadoPago no está configurado (MERCADOPAGO_ACCESS_TOKEN).")
+    response = requests.post(
+        f"{MP_API}/preapproval",
+        headers={"Authorization": f"Bearer {settings.mercadopago_access_token}"},
+        json=_mp_preapproval_body(user_id, plan_id, success_url),
+        timeout=30,
+    )
+    if response.status_code >= 400:
+        raise RuntimeError(f"MercadoPago preapproval falló: {response.text}")
+    payload = response.json()
+    url = payload.get("init_point") or payload.get("sandbox_init_point")
+    return {
+        "provider": "mercadopago",
+        "plan": plan_id,
+        "credits": plan_credits(plan_id),
+        "preapproval_id": payload.get("id"),
+        "id": payload.get("id"),
+        "url": url,
+        "checkout_url": url,
+        "payment_url": url,
+    }
+
+
+def cancel_mercadopago_subscription(preapproval_id: str) -> dict[str, Any]:
+    settings = _settings()
+    if not settings.mercadopago_access_token:
+        raise RuntimeError("MercadoPago no está configurado (MERCADOPAGO_ACCESS_TOKEN).")
+    if not preapproval_id:
+        raise RuntimeError("La suscripción no tiene id externo de MercadoPago.")
+    response = requests.put(
+        f"{MP_API}/preapproval/{preapproval_id}",
+        headers={"Authorization": f"Bearer {settings.mercadopago_access_token}"},
+        json={"status": "canceled"},
+        timeout=30,
+    )
+    if response.status_code >= 400:
+        raise RuntimeError(f"MercadoPago cancelación falló: {response.text}")
+    return {"provider": "mercadopago", "status": "canceled"}
+
+
+def fetch_preapproval(preapproval_id: str) -> dict[str, Any] | None:
+    return _mp_get(f"/preapproval/{preapproval_id}")
+
+
+def fetch_authorized_payment(payment_id: str) -> dict[str, Any] | None:
+    return _mp_get(f"/authorized_payments/{payment_id}")
+
+
+def _mp_get(path: str) -> dict[str, Any] | None:
+    settings = _settings()
+    if not settings.mercadopago_access_token:
+        return None
+    try:
+        response = requests.get(
+            f"{MP_API}{path}",
+            headers={"Authorization": f"Bearer {settings.mercadopago_access_token}"},
+            timeout=30,
+        )
+        return response.json() if response.status_code < 400 else None
+    except Exception:
+        return None
+
+
+def _mp_subscription_event_type(payload: dict[str, Any]) -> str:
+    return str(payload.get("type") or payload.get("topic") or "").lower()
+
+
+def _mp_plan_of(obj: dict[str, Any]) -> str | None:
+    return _mp_metadata(obj).get("plan") or obj.get("plan")
+
+
+def _handle_preapproval(db: Any, obj: dict[str, Any]) -> dict[str, Any]:
+    from .subscription_service import upsert_subscription
+
+    user_id = obj.get("external_reference") or _mp_metadata(obj).get("user_id")
+    plan = _mp_plan_of(obj)
+    preapproval_id = obj.get("id")
+    if not user_id or not plan or not preapproval_id:
+        return {"received": True, "ignored": True}
+    status = "active" if str(obj.get("status")).lower() == "authorized" else "pending"
+    upsert_subscription(
+        db, user_id=user_id, provider="mercadopago", plan=plan, status=status,
+        external_id=str(preapproval_id), external_customer_id=obj.get("payer_id"),
+    )
+    db.commit()
+    return {"received": True, "subscription_id": str(preapproval_id), "status": status}
+
+
+def _handle_authorized_payment(db: Any, obj: dict[str, Any]) -> dict[str, Any]:
+    from .subscription_service import find_by_external, grant_subscription_credits
+
+    preapproval_id = obj.get("preapproval_id")
+    subscription = find_by_external(db, "mercadopago", str(preapproval_id)) if preapproval_id else None
+    if subscription is None or str(obj.get("status")).lower() != "approved":
+        return {"received": True, "ignored": True}
+    credited = grant_subscription_credits(db, subscription, obj.get("id"))
+    db.commit()
+    return {"received": True, "credited": credited}
+
+
+def handle_mercadopago_subscription_event(db: Any, event: dict[str, Any]) -> dict[str, Any]:
+    event_type = _mp_subscription_event_type(event)
+    if event_type in {"subscription_preapproval", "preapproval"}:
+        obj = fetch_preapproval(str(_mp_data_id(event, None))) or {}
+        return _handle_preapproval(db, obj)
+    if event_type == "subscription_authorized_payment":
+        obj = fetch_authorized_payment(str(_mp_data_id(event, None))) or {}
+        return _handle_authorized_payment(db, obj)
+    return {"received": True, "ignored": True}
+
+
+def is_subscription_event(payload: dict[str, Any]) -> bool:
+    return _mp_subscription_event_type(payload) in {
+        "subscription_preapproval", "preapproval", "subscription_authorized_payment",
+    }
+
+
 def _mp_signature_parts(signature_header: str) -> tuple[str | None, str | None]:
     ts = None
     v1 = None
@@ -402,6 +549,8 @@ def handle_mercadopago_webhook(db: Any, raw_body: bytes, signature: str | None =
     if not verify_mercadopago_signature(raw_body, signature, request_id, data_id):
         raise PermissionError("Firma inválida")
     event, data_id = _mp_prepare_event(raw_body, event, data_id)
+    if is_subscription_event(event):
+        return handle_mercadopago_subscription_event(db, event)
     user_id, plan, payment_id, credits = get_payment_details(event)
     ignore, response = _mp_should_ignore(user_id, plan, payment_id, credits, event)
     if ignore:

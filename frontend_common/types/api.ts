@@ -354,6 +354,17 @@ export interface CheckoutResponse {
   session_id?: string
   id?: string
   preference_id?: string
+  preapproval_id?: string
+  portal_url?: string
+}
+
+export interface SubscriptionRead {
+  id: string
+  provider: string
+  plan: string
+  status: string
+  current_period_end: string | null
+  cancel_at_period_end: boolean
 }
 
 export type ClipSortBy = 'created_at_desc' | 'created_at_asc' | 'score_desc' | 'score_asc'

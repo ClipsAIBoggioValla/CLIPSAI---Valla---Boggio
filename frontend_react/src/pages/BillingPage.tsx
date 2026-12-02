@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { billingService, creditService } from '@/services/api'
-import { ApiError, type BillingPlan, type CreditsPage as CreditsData, type PurchaseRead } from '@/types/api'
+import { ApiError, type BillingPlan, type CreditsPage as CreditsData, type PurchaseRead, type SubscriptionRead } from '@/types/api'
 import { formatCreditBalance } from '@/components/billing/billingDisplay'
 
 const PAGE_SIZE = 20
@@ -38,6 +38,31 @@ function transactionHistory(data: CreditsData) {
   )
 }
 
+function SubscriptionPanel({ subscription, busy, onManage, onCancel }: {
+  subscription: SubscriptionRead
+  busy: boolean
+  onManage: () => void
+  onCancel: () => void
+}) {
+  const ends = subscription.current_period_end ? formatDate(subscription.current_period_end) : null
+  return (
+    <section className="card-spark">
+      <h2 className="mb-2 text-lg font-bold">Tu suscripción</h2>
+      <p className="text-sm text-[var(--text-secondary)]">
+        Plan {subscription.plan} · {subscription.provider} · {subscription.status}
+      </p>
+      {ends && <p className="text-sm text-[var(--text-secondary)]">Vigente hasta {ends}</p>}
+      {subscription.cancel_at_period_end && <p className="mt-1 text-sm">Se cancelará al final del período.</p>}
+      <div className="mt-3 flex gap-2">
+        {subscription.provider === 'stripe' && (
+          <button className="btn-custom btn-custom-secondary" disabled={busy} onClick={onManage}>Gestionar</button>
+        )}
+        <button className="btn-custom btn-custom-secondary" disabled={busy || subscription.cancel_at_period_end} onClick={onCancel}>Cancelar</button>
+      </div>
+    </section>
+  )
+}
+
 function paginationControls(page: number, totalPages: number, loading: boolean, setPage: (page: number) => void) {
   return (
     <div className="mt-4 flex items-center justify-between gap-3">
@@ -59,6 +84,8 @@ export default function BillingPage() {
   const [purchases, setPurchases] = useState<PurchaseRead[]>([])
   const [checkoutLoading, setCheckoutLoading] = useState<string | null>(null)
   const [message, setMessage] = useState<string | null>(null)
+  const [subscription, setSubscription] = useState<SubscriptionRead | null>(null)
+  const [subscriptionBusy, setSubscriptionBusy] = useState(false)
 
   useEffect(() => {
     let active = true
@@ -77,7 +104,38 @@ export default function BillingPage() {
   useEffect(() => {
     billingService.getPlans().then(setPlans).catch(() => setPlans([]))
     billingService.getPurchases().then(setPurchases).catch(() => setPurchases([]))
+    billingService.getSubscription().then(setSubscription).catch(() => setSubscription(null))
   }, [])
+
+  const manageSubscription = async () => {
+    setSubscriptionBusy(true)
+    setMessage(null)
+    try {
+      const result = await billingService.openPortal()
+      const url = result.url || result.portal_url
+      if (url) window.location.href = url
+      else setMessage('No se recibió URL del portal.')
+    } catch (reason: unknown) {
+      setMessage(reason instanceof ApiError ? reason.detail : 'No se pudo abrir el portal.')
+    } finally {
+      setSubscriptionBusy(false)
+    }
+  }
+
+  const cancelSubscription = async () => {
+    setSubscriptionBusy(true)
+    setMessage(null)
+    try {
+      await billingService.cancelSubscription()
+      const updated = await billingService.getSubscription()
+      setSubscription(updated)
+      setMessage('Suscripción cancelada al final del período.')
+    } catch (reason: unknown) {
+      setMessage(reason instanceof ApiError ? reason.detail : 'No se pudo cancelar la suscripción.')
+    } finally {
+      setSubscriptionBusy(false)
+    }
+  }
 
   const startCheckout = async (provider: string, plan: string) => {
     setCheckoutLoading(`${provider}:${plan}`)
@@ -111,6 +169,14 @@ export default function BillingPage() {
               {formatCreditBalance(data.balance, data.credits_unlimited)}
             </p>
           </section>
+          {subscription && (
+            <SubscriptionPanel
+              subscription={subscription}
+              busy={subscriptionBusy}
+              onManage={manageSubscription}
+              onCancel={cancelSubscription}
+            />
+          )}
           <section className="card-spark">
             <h2 className="mb-2 text-lg font-bold">Planes</h2>
             {message && <div role="alert" className="mb-4 alert-custom alert-custom-danger">{message}</div>}

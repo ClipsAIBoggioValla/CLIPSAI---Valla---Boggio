@@ -24,7 +24,7 @@ from .routers import auth, billing, clips, export, jobs, metrics, publish, retri
 logger = logging.getLogger(__name__)
 install_redaction_filter()
 
-from .models import Clip, CreditTransaction, Job, Purchase, SocialAccount, Usuario, Video  # noqa: F401 — registra modelos para create_all
+from .models import Clip, CreditTransaction, Job, Purchase, SocialAccount, Subscription, Usuario, Video  # noqa: F401 — registra modelos para create_all
 
 _settings = get_settings()
 
@@ -248,13 +248,9 @@ def _migrar_admins(conn: Any) -> None:
 
 
 def _migrar_purchases(conn: Any) -> None:
-    """Crea la tabla purchases idempotentemente."""
-    from sqlalchemy import inspect, text
-
-    if conn.dialect.name == "sqlite":
-        Purchase.__table__.create(bind=conn, checkfirst=True)
-        return
+    """Crea las tablas de compras y suscripciones idempotentemente."""
     Purchase.__table__.create(bind=conn, checkfirst=True)
+    Subscription.__table__.create(bind=conn, checkfirst=True)
 
 
 def _limpiar_storage_inicio() -> None:

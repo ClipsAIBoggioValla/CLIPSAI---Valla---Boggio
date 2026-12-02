@@ -6,6 +6,7 @@ import hashlib
 import hmac
 import json
 import logging
+from datetime import datetime, timezone
 from typing import Any
 
 import requests
@@ -118,6 +119,94 @@ def create_checkout_session(user_id: Any, plan: str, success_url: str | None = N
         timeout=30,
     )
     return _stripe_checkout_result(response, plan_id, credits)
+
+
+def _subscription_price(plan: str) -> str:
+    settings = _settings()
+    price = {
+        "creator": settings.stripe_price_creator,
+        "pro": settings.stripe_price_pro,
+    }.get(plan, "")
+    if not price:
+        raise RuntimeError(f"Stripe Price no configurado para el plan {plan} (STRIPE_PRICE_*).")
+    return price
+
+
+def create_subscription_checkout(
+    user_id: Any, plan: str, success_url: str | None = None, cancel_url: str | None = None,
+) -> dict[str, Any]:
+    settings = _settings()
+    plan_id = normalize_plan(plan)
+    if plan_id == "free":
+        raise RuntimeError("El plan Free no requiere checkout.")
+    if not settings.stripe_secret_key:
+        raise RuntimeError("Stripe no está configurado (STRIPE_SECRET_KEY).")
+    if not success_url:
+        success_url = f"{_frontend_url()}/billing?status=success&session_id={{CHECKOUT_SESSION_ID}}"
+    if not cancel_url:
+        cancel_url = f"{_frontend_url()}/billing?status=cancel"
+    data = {
+        "mode": "subscription",
+        "success_url": success_url,
+        "cancel_url": cancel_url,
+        "client_reference_id": str(user_id),
+        "line_items[0][price]": _subscription_price(plan_id),
+        "line_items[0][quantity]": "1",
+        "metadata[plan]": plan_id,
+        "metadata[user_id]": str(user_id),
+        "subscription_data[metadata][plan]": plan_id,
+        "subscription_data[metadata][user_id]": str(user_id),
+        "allow_promotion_codes": "true",
+    }
+    response = requests.post(
+        f"{STRIPE_API}/checkout/sessions",
+        headers={"Authorization": f"Bearer {settings.stripe_secret_key}"},
+        data=data,
+        timeout=30,
+    )
+    return _stripe_checkout_result(response, plan_id, plan_credits(plan_id))
+
+
+def create_portal_session(customer_id: str, return_url: str | None = None) -> dict[str, Any]:
+    settings = _settings()
+    if not settings.stripe_secret_key:
+        raise RuntimeError("Stripe no está configurado (STRIPE_SECRET_KEY).")
+    if not customer_id:
+        raise RuntimeError("El usuario no tiene un customer de Stripe asociado.")
+    data = {
+        "customer": customer_id,
+        "return_url": return_url or f"{_frontend_url()}/billing",
+    }
+    if settings.stripe_portal_configuration:
+        data["configuration"] = settings.stripe_portal_configuration
+    response = requests.post(
+        f"{STRIPE_API}/billing_portal/sessions",
+        headers={"Authorization": f"Bearer {settings.stripe_secret_key}"},
+        data=data,
+        timeout=30,
+    )
+    if response.status_code >= 400:
+        raise RuntimeError(f"Stripe portal falló: {response.text}")
+    payload = response.json()
+    url = payload.get("url")
+    return {"provider": "stripe", "url": url, "portal_url": url}
+
+
+def cancel_stripe_subscription(subscription_id: str) -> dict[str, Any]:
+    settings = _settings()
+    if not settings.stripe_secret_key:
+        raise RuntimeError("Stripe no está configurado (STRIPE_SECRET_KEY).")
+    if not subscription_id:
+        raise RuntimeError("La suscripción no tiene id externo de Stripe.")
+    response = requests.post(
+        f"{STRIPE_API}/subscriptions/{subscription_id}",
+        headers={"Authorization": f"Bearer {settings.stripe_secret_key}"},
+        data={"cancel_at_period_end": "true"},
+        timeout=30,
+    )
+    if response.status_code >= 400:
+        raise RuntimeError(f"Stripe cancelación falló: {response.text}")
+    return {"provider": "stripe", "status": "cancel_at_period_end"}
 
 
 def _stripe_signature_parts(signature_header: str) -> tuple[str | None, list[str]]:
@@ -317,10 +406,173 @@ def _stripe_should_ignore(event: dict[str, Any]) -> bool:
     return not user_id or not plan or not payment_id
 
 
+SUBSCRIPTION_EVENTS = {
+    "checkout.session.completed",
+    "invoice.paid",
+    "invoice.payment_failed",
+    "customer.subscription.updated",
+    "customer.subscription.deleted",
+}
+
+
+def is_subscription_event(event: dict[str, Any]) -> bool:
+    return str(event.get("type") or "").lower() in SUBSCRIPTION_EVENTS
+
+
+def _event_object(event: dict[str, Any]) -> dict[str, Any]:
+    data = event.get("data")
+    if not isinstance(data, dict):
+        return {}
+    obj = data.get("object")
+    return obj if isinstance(obj, dict) else {}
+
+
+def _parse_timestamp(value: Any) -> datetime | None:
+    try:
+        return datetime.fromtimestamp(float(value), tz=timezone.utc)
+    except (TypeError, ValueError, OSError):
+        return None
+
+
+def _first_item_price_id(obj: dict[str, Any]) -> str | None:
+    items = obj.get("items")
+    data = items.get("data") if isinstance(items, dict) else None
+    if not isinstance(data, list) or not data or not isinstance(data[0], dict):
+        return None
+    price = data[0].get("price")
+    return price.get("id") if isinstance(price, dict) else None
+
+
+def plan_for_price(price_id: str | None) -> str | None:
+    settings = _settings()
+    mapping = {
+        settings.stripe_price_creator: "creator",
+        settings.stripe_price_pro: "pro",
+    }
+    return mapping.get(price_id) if price_id else None
+
+
+def _plan_from_object(obj: dict[str, Any]) -> str | None:
+    metadata = _stripe_metadata(obj)
+    return metadata.get("plan") or plan_for_price(_first_item_price_id(obj))
+
+
+def _subscription_period_end(obj: dict[str, Any]) -> datetime | None:
+    direct = _parse_timestamp(obj.get("current_period_end"))
+    if direct is not None:
+        return direct
+    items = obj.get("items")
+    data = items.get("data") if isinstance(items, dict) else None
+    if isinstance(data, list) and data and isinstance(data[0], dict):
+        return _parse_timestamp(data[0].get("current_period_end"))
+    return None
+
+
+def _stripe_status(value: Any) -> str:
+    mapping = {
+        "active": "active",
+        "trialing": "trialing",
+        "past_due": "past_due",
+        "canceled": "canceled",
+        "unpaid": "past_due",
+        "incomplete": "incomplete",
+        "incomplete_expired": "canceled",
+        "paused": "paused",
+    }
+    return mapping.get(str(value or "").lower(), "pending")
+
+
+def _handle_checkout_completed(db: Any, obj: dict[str, Any]) -> dict[str, Any]:
+    from .subscription_service import upsert_subscription
+
+    subscription_id = obj.get("subscription")
+    metadata = _stripe_metadata(obj)
+    user_id = obj.get("client_reference_id") or metadata.get("user_id")
+    plan = _plan_from_object(obj)
+    if not subscription_id or not user_id or not plan:
+        return {"received": True, "ignored": True}
+    subscription = upsert_subscription(
+        db, user_id=user_id, provider="stripe", plan=plan, status="active",
+        external_id=str(subscription_id), external_customer_id=obj.get("customer"),
+    )
+    db.commit()
+    return {"received": True, "subscription_id": subscription.external_id, "plan": plan}
+
+
+def _handle_invoice_paid(db: Any, obj: dict[str, Any]) -> dict[str, Any]:
+    from .subscription_service import find_by_external, grant_subscription_credits
+
+    subscription_id = obj.get("subscription")
+    subscription = find_by_external(db, "stripe", str(subscription_id)) if subscription_id else None
+    if subscription is None:
+        return {"received": True, "ignored": True}
+    subscription.status = "active"
+    subscription.current_period_end = _subscription_period_end(obj)
+    credited = grant_subscription_credits(db, subscription, obj.get("id"))
+    db.commit()
+    return {"received": True, "credited": credited}
+
+
+def _handle_invoice_failed(db: Any, obj: dict[str, Any]) -> dict[str, Any]:
+    from .subscription_service import find_by_external
+
+    subscription_id = obj.get("subscription")
+    subscription = find_by_external(db, "stripe", str(subscription_id)) if subscription_id else None
+    if subscription is None:
+        return {"received": True, "ignored": True}
+    subscription.status = "past_due"
+    db.commit()
+    return {"received": True, "status": "past_due"}
+
+
+def _handle_subscription_updated(db: Any, obj: dict[str, Any]) -> dict[str, Any]:
+    from .subscription_service import find_by_external
+
+    subscription_id = obj.get("id")
+    subscription = find_by_external(db, "stripe", str(subscription_id)) if subscription_id else None
+    if subscription is None:
+        return {"received": True, "ignored": True}
+    subscription.status = _stripe_status(obj.get("status"))
+    subscription.plan = _plan_from_object(obj) or subscription.plan
+    subscription.current_period_end = _subscription_period_end(obj)
+    subscription.cancel_at_period_end = bool(obj.get("cancel_at_period_end"))
+    db.commit()
+    return {"received": True, "status": subscription.status}
+
+
+def _handle_subscription_deleted(db: Any, obj: dict[str, Any]) -> dict[str, Any]:
+    from .subscription_service import find_by_external
+
+    subscription_id = obj.get("id")
+    subscription = find_by_external(db, "stripe", str(subscription_id)) if subscription_id else None
+    if subscription is None:
+        return {"received": True, "ignored": True}
+    subscription.status = "canceled"
+    db.commit()
+    return {"received": True, "status": "canceled"}
+
+
+def handle_subscription_event(db: Any, event: dict[str, Any]) -> dict[str, Any]:
+    event_type = str(event.get("type") or "").lower()
+    handlers = {
+        "checkout.session.completed": _handle_checkout_completed,
+        "invoice.paid": _handle_invoice_paid,
+        "invoice.payment_failed": _handle_invoice_failed,
+        "customer.subscription.updated": _handle_subscription_updated,
+        "customer.subscription.deleted": _handle_subscription_deleted,
+    }
+    handler = handlers.get(event_type)
+    if handler is None:
+        return {"received": True, "ignored": True}
+    return handler(db, _event_object(event))
+
+
 def handle_stripe_webhook(db: Any, raw_body: bytes, signature: str | None = None, event: dict[str, Any] | None = None) -> dict[str, Any]:
     if not verify_stripe_signature(raw_body, signature):
         raise PermissionError("Firma inválida")
     event = _stripe_event(raw_body, event)
+    if is_subscription_event(event):
+        return handle_subscription_event(db, event)
     if _stripe_should_ignore(event):
         return {"received": True, "ignored": True}
     user_id, plan, payment_id, credits = get_payment_details(event)
