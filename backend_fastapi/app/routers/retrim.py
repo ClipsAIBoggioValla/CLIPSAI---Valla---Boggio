@@ -162,6 +162,7 @@ def _plan_from_request(
     source: Any,
     cues: list[dict[str, Any]],
     user_id: Any,
+    job: Job | None = None,
 ) -> retrim_service.RetrimPlan:
     config = normalize_config(body.effective_config(clip), user_id)
     start = float(body.start_time)
@@ -177,7 +178,32 @@ def _plan_from_request(
         hook=hook,
         config=config,
         title=title,
+        picos_zoom=_picos_para_retrim(job, start, end),
     )
+
+
+def _picos_para_retrim(job: Job | None, start: float, end: float) -> list[float]:
+    """Picos guardados en metadata del job, expresados relativos al rango editado."""
+    return [
+        round(timestamp - start, 3)
+        for peak in _picos_del_job(job)
+        if (timestamp := _timestamp_pico(peak)) is not None and start <= timestamp < end
+    ]
+
+
+def _picos_del_job(job: Job | None) -> list[Any]:
+    """Lista de timestamps RMS persistida por el engine, o vacía."""
+    metadata = getattr(job, "result_metadata", None)
+    peaks = metadata.get("picos_rms", []) if isinstance(metadata, dict) else []
+    return peaks if isinstance(peaks, list) else []
+
+
+def _timestamp_pico(peak: Any) -> float | None:
+    """Timestamp float válido del sidecar RMS o None."""
+    try:
+        return float(peak)
+    except (TypeError, ValueError):
+        return None
 
 
 def _response(clip: Clip, plan: retrim_service.RetrimPlan, duration: float) -> RetrimResponse:
@@ -206,7 +232,7 @@ def retrim_clip(
     source = retrim_service.select_source(clip, job, video)
     duration = retrim_service.validate_window(body.start_time, body.end_time, probe_duration(source))
     cues = retrim_service.resolve_cues(body, clip, job, video)
-    plan = _plan_from_request(body, clip, source, cues, current_user.id)
+    plan = _plan_from_request(body, clip, source, cues, current_user.id, job)
 
     previous = retrim_service.reserve_retrim(clip, db)
     try:

@@ -18,7 +18,7 @@ from backend_fastapi.app.routers import retrim as retrim_router
 from backend_fastapi.app.services import retrim_service
 
 
-def _plan(tmp_path: Path, hook=None, config=None) -> retrim_service.RetrimPlan:
+def _plan(tmp_path: Path, hook=None, config=None, picos_zoom=None) -> retrim_service.RetrimPlan:
     source = tmp_path / "source.mp4"
     source.write_bytes(b"src")
     return retrim_service.RetrimPlan(
@@ -29,6 +29,7 @@ def _plan(tmp_path: Path, hook=None, config=None) -> retrim_service.RetrimPlan:
         hook=hook,
         config=config or RenderConfig(),
         title="Clip",
+        picos_zoom=picos_zoom or [],
     )
 
 
@@ -228,15 +229,31 @@ def test_render_pipeline_llama_servicios(tmp_path: Path, monkeypatch) -> None:
     for name in ("_render_trimmed", "_write_ass", "_finalize"):
         calls[name] = Mock()
         monkeypatch.setattr(retrim_service, name, calls[name])
-    calls["reframe"] = Mock()
-    calls["burn"] = Mock()
-    monkeypatch.setattr(retrim_service.editor, "reframe_video", calls["reframe"])
-    monkeypatch.setattr(retrim_service.ffmpeg_service, "burn_subtitles", calls["burn"])
+    calls["tracking"] = Mock(return_value=[])
+    calls["filter"] = Mock(return_value="crop=9:16")
+    monkeypatch.setattr(retrim_service.editor, "_detectar_trayectoria_editor", calls["tracking"])
+    monkeypatch.setattr(retrim_service.editor, "_filtro_reframe", calls["filter"])
 
     retrim_service._render_pipeline(_plan(tmp_path), tmp_path / "out.mp4")
 
-    for name in ("_render_trimmed", "_write_ass", "_finalize", "reframe", "burn"):
+    for name in ("_render_trimmed", "_write_ass", "_finalize", "tracking", "filter"):
         calls[name].assert_called_once()
+    assert calls["_finalize"].call_args.args[3] == "crop=9:16,ass=" + retrim_service.ffmpeg_service.escape_subtitles_path(
+        calls["_finalize"].call_args.args[0].parent / "subtitles.ass"
+    )
+
+
+def test_render_pipeline_alinea_picos_despues_del_teaser(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.setattr(retrim_service, "_render_trimmed", Mock())
+    monkeypatch.setattr(retrim_service, "_write_ass", Mock())
+    monkeypatch.setattr(retrim_service, "_finalize", Mock())
+    monkeypatch.setattr(retrim_service.editor, "_detectar_trayectoria_editor", lambda _path: [])
+    filtro = Mock(return_value="crop=9:16")
+    monkeypatch.setattr(retrim_service.editor, "_filtro_reframe", filtro)
+
+    retrim_service._render_pipeline(_plan(tmp_path, hook=(10.0, 15.0), picos_zoom=[1.25]), tmp_path / "out.mp4")
+
+    assert filtro.call_args.args[0] == [1.25 + retrim_service.ffmpeg_service.HOOK_TEASER_DURACION]
 
 
 def test_render_trimmed_hook_y_cut(tmp_path: Path, monkeypatch) -> None:

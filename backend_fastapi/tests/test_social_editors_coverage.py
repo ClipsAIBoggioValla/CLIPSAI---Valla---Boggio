@@ -83,6 +83,9 @@ class TestReframeVideo:
 
         def run(*args: Any, **kwargs: Any):
             # sin magia de Mocks: SimpleNamespace con los atributos que el módulo lee
+            command = args[0]
+            if "r_frame_rate" in command:
+                return SimpleNamespace(returncode=0, stdout="30/1\n", stderr="")
             return SimpleNamespace(returncode=0, stdout="1080x1920\n", stderr="")
 
         with (

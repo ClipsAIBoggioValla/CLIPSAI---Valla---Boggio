@@ -19,7 +19,7 @@ import re
 import subprocess
 import tempfile
 import uuid
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -63,6 +63,7 @@ class RetrimPlan:
     hook: tuple[float, float] | None
     config: RenderConfig
     title: str
+    picos_zoom: list[float] = field(default_factory=list)
 
 
 # ---------------------------------------------------------------------------
@@ -596,18 +597,38 @@ def _run_finalize(
     target: tuple[int, int, int],
     watermark: Path | None,
     config: RenderConfig | None = None,
+    base_filter: str | None = None,
 ) -> None:
-    width, height, fps = target
-    cmd = ["ffmpeg", "-y", "-i", str(rendered)]
-    if watermark:
-        cmd += ["-loop", "1", "-i", str(watermark), "-filter_complex", _overlay_filter(width, height, fps, config), "-map", "[outv]", "-map", "0:a?"]
-    else:
-        cmd += ["-vf", _scale_filter(width, height, fps)]
-    cmd += ["-c:v", "libx264", "-preset", "ultrafast", "-crf", "18", "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart", str(final)]
+    cmd = _comando_finalize(rendered, final, target, watermark, config, base_filter)
     result = subprocess.run(cmd, capture_output=True, timeout=120)
     if result.returncode != 0:
         detail = result.stderr.decode(errors="ignore")[:600] if result.stderr else "sin stderr"
         raise HTTPException(status_code=500, detail=f"FFmpeg final falló: {detail}")
+
+
+def _opciones_marca(config: RenderConfig | None) -> tuple[str, float, float]:
+    """Opciones de watermark con defaults compatibles para llamadas antiguas."""
+    if config is None:
+        return "bottom_right", 0.204, 0.6
+    return config.watermark_position, config.watermark_scale, config.watermark_opacity
+
+
+def _comando_finalize(
+    rendered: Path, final: Path, target: tuple[int, int, int], watermark: Path | None,
+    config: RenderConfig | None, base_filter: str | None,
+) -> list[str]:
+    """Construye una sola pasada final de filtros, subtítulos y watermark."""
+    width, height, fps = target
+    final_filter = ",".join(part for part in (base_filter, _scale_filter(width, height, fps)) if part)
+    cmd = ["ffmpeg", "-y", "-i", str(rendered)]
+    if watermark:
+        position, scale, opacity = _opciones_marca(config)
+        graph = ffmpeg_service.build_watermark_filter(width, height, position, scale, opacity, final_filter)
+        cmd += ["-loop", "1", "-i", str(watermark), "-filter_complex", graph, "-map", "[outv]", "-map", "0:a?"]
+    else:
+        cmd += ["-vf", final_filter]
+    cmd += ["-c:v", "libx264", "-preset", "ultrafast", "-crf", "18", "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart", str(final)]
+    return cmd
 
 
 def _video_fps(path: Path) -> float | None:
@@ -623,14 +644,27 @@ def _video_fps(path: Path) -> float | None:
         return None
 
 
-def _finalize(rendered: Path, final: Path, config: RenderConfig) -> None:
+def _puede_mover_sin_finalize(
+    rendered: Path, target: tuple[int, int, int], watermark: Path | None, base_filter: str | None,
+) -> bool:
+    """True solo cuando el archivo ya cumple el target y no tiene filtros nuevos."""
+    if base_filter:
+        return False
+    if watermark:
+        return False
+    if target != (1080, 1920, 30):
+        return False
+    return _video_fps(rendered) == 30.0
+
+
+def _finalize(rendered: Path, final: Path, config: RenderConfig, base_filter: str | None = None) -> None:
     watermark = _watermark_path(config)
     width, height = str(config.resolution).split("x")
     target = (int(width), int(height), int(config.fps))
-    if watermark is None and target == (1080, 1920, 30) and _video_fps(rendered) == 30.0:
+    if _puede_mover_sin_finalize(rendered, target, watermark, base_filter):
         os.replace(rendered, final)
         return
-    _run_finalize(rendered, final, target, watermark, config)
+    _run_finalize(rendered, final, target, watermark, config, base_filter)
 
 
 def _default_clips_dir() -> Path:
@@ -663,17 +697,17 @@ def _render_pipeline(plan: RetrimPlan, output: Path) -> None:
     with tempfile.TemporaryDirectory(prefix="clipsai_retrim_") as tmp:
         root = Path(tmp)
         trimmed = root / "trimmed.mp4"
-        reframed = root / "reframed_9x16.mp4"
         ass_file = root / "subtitles.ass"
-        burned = root / "burned.mp4"
         try:
             _render_trimmed(plan, trimmed)
         except ValueError as exc:
             raise HTTPException(status_code=422, detail=f"Rango o duración inválida para el render: {exc}") from exc
-        editor.reframe_video(trimmed, reframed, aspect_ratio="9:16")
         _write_ass(plan, ass_file)
-        ffmpeg_service.burn_subtitles(reframed, ass_file, burned)
-        _finalize(burned, output, plan.config)
+        trajectory = editor._detectar_trayectoria_editor(trimmed)
+        peaks = [p + ffmpeg_service.HOOK_TEASER_DURACION for p in plan.picos_zoom] if plan.hook else plan.picos_zoom
+        base_filter = editor._filtro_reframe(peaks, trajectory)
+        base_filter += f",ass={ffmpeg_service.escape_subtitles_path(ass_file)}"
+        _finalize(trimmed, output, plan.config, base_filter)
 
 
 def _require_output(path: Path) -> None:

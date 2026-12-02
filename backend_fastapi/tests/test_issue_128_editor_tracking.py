@@ -108,8 +108,8 @@ def test_crop_tracking_dinamico_sin_eval_y_salida_v_en_reframe_video(tmp_path, m
     monkeypatch.setattr(editor, "_detectar_trayectorias_split_editor", lambda path: (trayectoria, []))
     capturado = {}
 
-    def ejecutar(source, output, timeout, picos, tracking, layout, izquierda, derecha):
-        comando = editor._comando_reframe(source, output, picos, tracking, layout, izquierda, derecha)
+    def ejecutar(source, output, timeout, picos, tracking, layout, izquierda, derecha, width, height, fps):
+        comando = editor._comando_reframe(source, output, picos, tracking, layout, izquierda, derecha, width, height, fps)
         capturado["grafo"] = comando[comando.index("-filter_complex") + 1]
         return types.SimpleNamespace(returncode=0)
 
@@ -147,6 +147,18 @@ def test_comando_reframe_split_podcast_y_gameplay() -> None:
     assert "scale=1080:960" in podcast[podcast.index("-filter_complex") + 1]
     assert "scale=1080:640" in gameplay[gameplay.index("-filter_complex") + 1]
     assert "scale=1080:1280" in gameplay[gameplay.index("-filter_complex") + 1]
+
+
+def test_split_aplica_tracking_por_panel_y_zoom_rms() -> None:
+    izquierda = [(0.0, 0.2), (1.0, 0.4)]
+    derecha = [(0.0, 0.6), (1.0, 0.8)]
+    graph = editor._filtro_split_editor(
+        "podcast_split", izquierda, derecha, picos=[0.7], width=720, height=1280, fps=25,
+    )
+    assert "0.40000+(t-0.000)*0.40000" in graph
+    assert "0.20000+(t-0.000)*0.40000" in graph
+    assert "zoompan=" in graph and "s=720x1280:fps=25" in graph
+    assert "fps=25" in graph
 
 
 def test_split_editor_fallback_usa_reframe_simple_para_layout_invalido() -> None:

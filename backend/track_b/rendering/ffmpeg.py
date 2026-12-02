@@ -1,5 +1,8 @@
 from __future__ import annotations
 
+from pathlib import Path
+
+from backend.services.video_editor.renderer import render_clip
 from backend.core.interfaces import IRenderer
 from backend.core.schemas import RenderConfig, TranscriptData, ViralClipCandidate
 
@@ -15,6 +18,11 @@ class FFmpegRenderer(IRenderer):
         config: RenderConfig,
         output_path: str,
     ) -> str:
-        # TODO: ffmpeg -ss start -t duration -vf "crop=ih*9/16:ih, scale=1080:1920, subtitles=ass" -c:v libx264 -c:a aac -loudnorm
-        # hook + captions karaoke_yellow / neon_green / minimal_white + watermark/outro
-        return output_path
+        return await render_clip(
+            video_path,
+            candidate,
+            config,
+            transcript,
+            output_dir=str(Path(output_path).parent),
+            output_path=output_path,
+        )
