@@ -7,8 +7,11 @@ from typing import Any, Dict, List, Literal, Optional
 from pydantic import BaseModel, Field, field_validator, model_validator
 
 from .caption_catalog import (
+    CAPTION_ANIMATION_IDS,
     CAPTION_STYLE_IDS,
+    DEFAULT_CAPTION_ANIMATION,
     DEFAULT_CAPTION_STYLE,
+    canonical_caption_animation,
     canonical_caption_style,
 )
 
@@ -97,6 +100,10 @@ class RenderConfig(BaseModel):
         default=DEFAULT_CAPTION_STYLE,
         description=f"Una de: {', '.join(CAPTION_STYLE_IDS)}",
     )
+    caption_animation: str = Field(
+        default=DEFAULT_CAPTION_ANIMATION,
+        description=f"Una de: {', '.join(CAPTION_ANIMATION_IDS)}",
+    )
     enable_auto_crop: bool = True
     watermark: bool = False
     watermark_path: Optional[str] = Field(default=None, description="Asset local permitido o URL HTTP(S) accesible por worker")
@@ -119,6 +126,14 @@ class RenderConfig(BaseModel):
         if style is None:
             raise ValueError(f"caption_style debe ser uno de {CAPTION_STYLE_IDS}")
         return style
+
+    @field_validator("caption_animation")
+    @classmethod
+    def validate_animation(cls, v: str) -> str:
+        animation = canonical_caption_animation(v, fallback=None)
+        if animation is None:
+            raise ValueError(f"caption_animation debe ser uno de {CAPTION_ANIMATION_IDS}")
+        return animation
 
     @model_validator(mode="before")
     @classmethod

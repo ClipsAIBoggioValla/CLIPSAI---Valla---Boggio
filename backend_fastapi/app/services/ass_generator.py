@@ -5,9 +5,11 @@ from pathlib import Path
 from typing import NotRequired, TypedDict
 
 from backend.core.caption_catalog import (
+    DEFAULT_CAPTION_ANIMATION,
     CAPTION_STYLE_IDS,
     DEFAULT_CAPTION_STYLE,
     ass_style_row,
+    canonical_caption_animation,
     get_caption_style_for_ass_row,
 )
 
@@ -24,6 +26,7 @@ class SubtitleSegment(TypedDict):
     end: float
     text: str
     emoji: NotRequired[str | None]  # issue #117: emoji contextual del grupo
+    words: NotRequired[list[dict[str, float | str]]]
 
 
 ASS_STYLE_VERTICAL = ass_style_row(DEFAULT_CAPTION_STYLE)
@@ -123,12 +126,19 @@ def generate_ass_content(
     max_chars_per_line: int = 28,
     min_duration: float = 0.8,
     max_duration: float = 6.0,
+    animation: str | None = DEFAULT_CAPTION_ANIMATION,
 ) -> str:
     style_str = style or ASS_STYLE_VERTICAL
     uppercase = get_caption_style_for_ass_row(style_str).uppercase
     header = ASS_HEADER_TEMPLATE.format(title=title or "clipsai", style=style_str)
     lines: list[str] = []
+    animation_id = canonical_caption_animation(animation) or DEFAULT_CAPTION_ANIMATION
     for seg in segments:
+        if animation_id != "none":
+            lines.extend(
+                _animated_segment_dialogues(seg, animation_id, uppercase, min_duration, max_duration)
+            )
+            continue
         line = _segment_to_dialogue(
             seg,
             min_duration=min_duration,
@@ -139,6 +149,80 @@ def generate_ass_content(
         if line is not None:
             lines.append(line)
     return header + "\n".join(lines)
+
+
+def _word_timings(seg: dict, start: float, end: float) -> list[tuple[str, float, float]]:
+    words = seg.get("words")
+    if isinstance(words, list):
+        timed = _valid_word_timings(words, start, end)
+        if timed and len(timed) == len(str(seg.get("text", "")).split()):
+            return timed
+    return _estimated_word_timings(str(seg.get("text", "")), start, end)
+
+
+def _valid_word_timings(words: list, start: float, end: float) -> list[tuple[str, float, float]]:
+    result = []
+    for word in words:
+        timing = _word_timing(word, start, end)
+        if timing is not None:
+            result.append(timing)
+    return result
+
+
+def _word_timing(word: object, start: float, end: float) -> tuple[str, float, float] | None:
+    if not isinstance(word, dict):
+        return None
+    try:
+        word_start = max(start, float(word["start"]))
+        word_end = min(end, float(word["end"]))
+        text = str(word.get("text", "")).strip()
+    except (KeyError, TypeError, ValueError):
+        return None
+    return (text, word_start, word_end) if text and word_end > word_start else None
+
+
+def _estimated_word_timings(text: str, start: float, end: float) -> list[tuple[str, float, float]]:
+    words = text.split()
+    if not words or end <= start:
+        return []
+    duration = (end - start) / len(words)
+    return [(word, start + index * duration, start + (index + 1) * duration) for index, word in enumerate(words)]
+
+
+def _animated_segment_dialogues(
+    seg: dict, animation: str, uppercase: bool, min_duration: float, max_duration: float
+) -> list[str]:
+    fields = _campos_segmento(seg)
+    if fields is None:
+        return []
+    start, end, text = fields
+    safe_end = _end_limitado(start, _end_seguro(start, end, min_duration), min_duration, max_duration)
+    cleaned = _sanitize_text(text, uppercase=uppercase)
+    timings = _word_timings(seg, start, safe_end)
+    if not cleaned or safe_end - start < 0.15:
+        return []
+    return _dialogues_for_words(timings, animation, seg.get("emoji"))
+
+
+def _dialogues_for_words(
+    timings: list[tuple[str, float, float]], animation: str, emoji: str | None
+) -> list[str]:
+    lines = []
+    for index, (word, start, end) in enumerate(timings):
+        clean_word = _sanitize_text(word)
+        if not clean_word or end <= start:
+            continue
+        text = _animated_word(clean_word, animation, end - start)
+        prefix = _prefijo_emoji(emoji) if index == 0 else ""
+        lines.append(f"Dialogue: 0,{_format_ass_time(start)},{_format_ass_time(end)},Default,,0,0,0,,{prefix}{text}")
+    return lines
+
+
+def _animated_word(word: str, animation: str, duration: float) -> str:
+    if animation == "word_pop":
+        return f"{{\\fscx75\\fscy75\\t(0,100,\\fscx112\\fscy112)\\t(100,190,\\fscx100\\fscy100)}}{word}"
+    karaoke_cs = max(1, round(duration * 100))
+    return f"{{\\kf{karaoke_cs}}}{word}"
 
 
 def _campos_segmento(seg) -> tuple[float, float, str] | None:
@@ -208,10 +292,11 @@ def write_ass_file(
     output_path: str | Path,
     title: str = "clipsai",
     style: str | None = None,
+    animation: str | None = DEFAULT_CAPTION_ANIMATION,
 ) -> str:
     out = Path(output_path)
     out.parent.mkdir(parents=True, exist_ok=True)
-    content = generate_ass_content(segments, title=title, style=style)
+    content = generate_ass_content(segments, title=title, style=style, animation=animation)
     out.write_text(content, encoding="utf-8")
     if not out.is_file() or out.stat().st_size == 0:
         raise RuntimeError(f"No se pudo generar ASS en {out}")
@@ -293,7 +378,7 @@ def _ventana_de_trabajo(segments: list, clip_start: float, clip_end: float) -> t
 
 def _seg_del_rango(
     st: float, en: float, txt: str, rango_start: float, rango_end: float,
-    base: float, emoji: str | None = None,
+    base: float, emoji: str | None = None, words: list | None = None,
 ) -> SubtitleSegment | None:
     """Segmento recortado al rango con base de desplazamiento; None si queda vacío."""
     if en < rango_start or st > rango_end:
@@ -301,8 +386,22 @@ def _seg_del_rango(
     cs = max(st, rango_start)
     ce = min(en, rango_end)
     if ce > cs:
-        return SubtitleSegment(start=cs - base, end=ce - base, text=txt, emoji=emoji)
+        selected_words = _words_in_range(words or [], cs, ce, base)
+        return SubtitleSegment(
+            start=cs - base, end=ce - base, text=txt, emoji=emoji,
+            **({"words": selected_words} if selected_words else {}),
+        )
     return None
+
+
+def _words_in_range(words: list, start: float, end: float, base: float) -> list[dict[str, float | str]]:
+    selected = []
+    for word in words:
+        timing = _word_timing(word, start, end)
+        if timing is not None:
+            text, word_start, word_end = timing
+            selected.append({"text": text, "start": word_start - base, "end": word_end - base})
+    return selected
 
 
 def _segs_de_segmento(
@@ -319,12 +418,13 @@ def _segs_de_segmento(
     en = float(s.get("end", 0))
     txt = str(s.get("text", "")).strip()
     emoji = s.get("emoji")
+    words = s.get("words")
     if not txt or en <= st:
         return None, None
     # Segmentos para el hook
-    hook_seg = _seg_del_rango(st, en, txt, hook_start, hook_end, hook_start, emoji)
+    hook_seg = _seg_del_rango(st, en, txt, hook_start, hook_end, hook_start, emoji, words)
     # Segmentos para el clip (usar ventana ampliada si es necesario)
-    clip_seg = _seg_del_rango(st, en, txt, window_start, window_end, clip_start - hook_dur, emoji)
+    clip_seg = _seg_del_rango(st, en, txt, window_start, window_end, clip_start - hook_dur, emoji, words)
     return hook_seg, clip_seg
 
 
@@ -364,11 +464,12 @@ def generate_hooked_ass(
     output_path: str | Path,
     title: str = "clipsai",
     style: str | None = None,
+    animation: str | None = DEFAULT_CAPTION_ANIMATION,
 ) -> str:
     hook_start, hook_end = _normalizar_ventana(hook_start, hook_end, clip_start, clip_end)
     hook_segs, clip_segs = _generate_hooked_segments(segments, clip_start, clip_end, hook_start, hook_end)
     all_shifted = sorted(hook_segs + clip_segs, key=lambda x: x["start"])
-    return write_ass_file(all_shifted, output_path, title=title, style=style)
+    return write_ass_file(all_shifted, output_path, title=title, style=style, animation=animation)
 
 
 def build_hooked_ass_content(
@@ -379,8 +480,9 @@ def build_hooked_ass_content(
     hook_end: float,
     title: str = "clipsai",
     style: str | None = None,
+    animation: str | None = DEFAULT_CAPTION_ANIMATION,
 ) -> str:
     hook_start, hook_end = _normalizar_ventana(hook_start, hook_end, clip_start, clip_end)
     hook_segs, clip_segs = _generate_hooked_segments(segments, clip_start, clip_end, hook_start, hook_end)
     all_shifted = sorted(hook_segs + clip_segs, key=lambda x: x["start"])
-    return generate_ass_content(all_shifted, title=title, style=style)
+    return generate_ass_content(all_shifted, title=title, style=style, animation=animation)

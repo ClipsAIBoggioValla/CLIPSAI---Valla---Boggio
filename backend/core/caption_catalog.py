@@ -67,6 +67,24 @@ CAPTION_STYLE_ALIASES = {
     "vertical": DEFAULT_CAPTION_STYLE,
 }
 
+DEFAULT_CAPTION_ANIMATION = "none"
+CAPTION_ANIMATION_CATALOG = (
+    ("none", "Sin animación"),
+    ("word_pop", "Pop por palabra"),
+    ("karaoke", "Karaoke por palabra"),
+)
+CAPTION_ANIMATION_IDS = tuple(animation_id for animation_id, _ in CAPTION_ANIMATION_CATALOG)
+CAPTION_ANIMATION_LABELS = dict(CAPTION_ANIMATION_CATALOG)
+
+
+def canonical_caption_animation(
+    animation: str | None, fallback: str | None = DEFAULT_CAPTION_ANIMATION
+) -> str | None:
+    """Resuelve animaciones conocidas; los payloads antiguos conservan el modo plano."""
+    if not animation:
+        return fallback
+    return animation if animation in CAPTION_ANIMATION_IDS else fallback
+
 
 def canonical_caption_style(style: str | None, fallback: str | None = DEFAULT_CAPTION_STYLE) -> str | None:
     """Resuelve IDs actuales y alias antiguos, o entrega el fallback solicitado."""

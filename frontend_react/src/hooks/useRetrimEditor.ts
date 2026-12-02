@@ -3,6 +3,7 @@ import { clipService } from '@/services/api'
 import { ApiError } from '@/types/api'
 import type {
   CaptionStyle,
+  CaptionAnimation,
   ClipListItem,
   RetrimOptions,
   RetrimRequest,
@@ -22,7 +23,14 @@ function clamp(value: number, min: number, max: number): number {
 }
 
 function clampCueToWindow(cue: RetrimSubtitleCue, start: number, end: number): RetrimSubtitleCue {
-  return { start: Math.max(cue.start, start), end: Math.min(cue.end, end), text: cue.text }
+  const cueStart = Math.max(cue.start, start)
+  const cueEnd = Math.min(cue.end, end)
+  const words = cue.words?.filter((word) => word.end > cueStart && word.start < cueEnd).map((word) => ({
+    ...word,
+    start: Math.max(word.start, cueStart),
+    end: Math.min(word.end, cueEnd),
+  }))
+  return { start: cueStart, end: cueEnd, text: cue.text, ...(words?.length ? { words } : {}) }
 }
 
 function cuesForWindow(cues: RetrimSubtitleCue[], start: number, end: number): RetrimSubtitleCue[] {
@@ -54,6 +62,7 @@ export default function useRetrimEditor(clip: ClipListItem) {
   const [end, setEnd] = useState(clip.end_time)
   const [subtitlesText, setSubtitlesText] = useState('')
   const [captionStyle, setCaptionStyle] = useState<CaptionStyle>(DEFAULT_STYLE)
+  const [captionAnimation, setCaptionAnimation] = useState<CaptionAnimation>('none')
   const [watermarkAssets, setWatermarkAssets] = useState<WatermarkAsset[]>([])
   const [watermarkAssetId, setWatermarkAssetId] = useState('')
   const [watermarkPosition, setWatermarkPosition] = useState<WatermarkPosition>('bottom_right')
@@ -75,6 +84,7 @@ export default function useRetrimEditor(clip: ClipListItem) {
         setEnd(opts.end_time)
         setSubtitlesText(opts.subtitles_text)
         setCaptionStyle(opts.default_caption_style)
+        setCaptionAnimation(opts.default_caption_animation)
         setWatermarkAssetId(opts.watermark_asset_id ?? '')
         setWatermarkPosition(opts.watermark_position)
         setWatermarkScale(opts.watermark_scale)
@@ -140,6 +150,7 @@ export default function useRetrimEditor(clip: ClipListItem) {
         ...subtitlePayload(options, subtitlesText, start, end),
         render_config: {
           caption_style: captionStyle,
+          caption_animation: captionAnimation,
           watermark_asset_id: watermarkAssetId || null,
           watermark_position: watermarkPosition,
           watermark_scale: watermarkScale,
@@ -167,6 +178,7 @@ export default function useRetrimEditor(clip: ClipListItem) {
     maxTime,
     subtitlesText,
     captionStyle,
+    captionAnimation,
     watermarkAssets,
     watermarkAssetId,
     watermarkPosition,
@@ -179,6 +191,7 @@ export default function useRetrimEditor(clip: ClipListItem) {
     changeEnd,
     setSubtitlesText,
     setCaptionStyle,
+    setCaptionAnimation,
     setWatermarkAssetId,
     setWatermarkPosition,
     setWatermarkScale,

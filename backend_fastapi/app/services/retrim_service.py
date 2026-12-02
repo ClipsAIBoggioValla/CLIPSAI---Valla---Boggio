@@ -27,7 +27,9 @@ from typing import Any
 from fastapi import HTTPException
 
 from backend.core.caption_catalog import (
+    DEFAULT_CAPTION_ANIMATION as CATALOG_DEFAULT_CAPTION_ANIMATION,
     DEFAULT_CAPTION_STYLE as CATALOG_DEFAULT_CAPTION_STYLE,
+    canonical_caption_animation,
     canonical_caption_style,
 )
 from backend.core.schemas import RenderConfig
@@ -47,6 +49,7 @@ MAX_TEXT_CHARS = 20_000
 RETRIM_TAG = "_retrim"
 TMP_SUFFIX = ".retrim.tmp.mp4"
 DEFAULT_CAPTION_STYLE = CATALOG_DEFAULT_CAPTION_STYLE
+DEFAULT_CAPTION_ANIMATION = CATALOG_DEFAULT_CAPTION_ANIMATION
 
 
 @dataclass(frozen=True)
@@ -106,6 +109,9 @@ def _persisted_render_updates(meta: dict[str, Any]) -> dict[str, Any]:
     style = canonical_caption_style(meta.get("caption_style"), fallback=None)
     if style:
         updates["caption_style"] = style
+    animation = canonical_caption_animation(meta.get("caption_animation"), fallback=None)
+    if animation:
+        updates["caption_animation"] = animation
     _persist_watermark_updates(meta, updates)
     mood = meta.get("sfx_mood")
     if mood in ("tension", "impact", "transition", "none"):
@@ -265,7 +271,32 @@ def _normalize_cue(cue: object, window: tuple[float, float]) -> dict[str, Any]:
         raise HTTPException(status_code=422, detail="Cue con end <= start.")
     if not _cue_in_window(cue_start, cue_end, window):
         raise HTTPException(status_code=422, detail="Cue fuera del rango del clip.")
-    return {"start": cue_start, "end": cue_end, "text": text}
+    words = _normalize_words(_cue_field(cue, "words"), cue_start, cue_end, window)
+    return {"start": cue_start, "end": cue_end, "text": text, **({"words": words} if words else {})}
+
+
+def _normalize_words(words: object, cue_start: float, cue_end: float, window: tuple[float, float]) -> list[dict[str, Any]]:
+    if not isinstance(words, list):
+        return []
+    return [
+        normalized
+        for word in words[:100]
+        if (normalized := _normalize_word(word, cue_start, cue_end, window)) is not None
+    ]
+
+
+def _normalize_word(
+    word: object, cue_start: float, cue_end: float, window: tuple[float, float]
+) -> dict[str, Any] | None:
+    try:
+        start, end = float(_cue_field(word, "start")), float(_cue_field(word, "end"))
+        text = str(_cue_field(word, "text") or "").strip()
+    except (TypeError, ValueError):
+        return None
+    clipped_start, clipped_end = max(start, cue_start), min(end, cue_end)
+    if not text or clipped_end <= clipped_start or not _cue_in_window(clipped_start, clipped_end, window):
+        return None
+    return {"start": clipped_start, "end": clipped_end, "text": text}
 
 
 def _normalize_cues(cues: list[object], window: tuple[float, float]) -> list[dict[str, Any]]:
@@ -372,7 +403,9 @@ def _seg_in_window(seg: object, window: tuple[float, float]) -> dict[str, Any] |
     if not _seg_overlaps(seg_start, seg_end, window):
         return None
     start, end = window
-    return {"start": max(seg_start, start), "end": min(seg_end, end), "text": text}
+    cue_start, cue_end = max(seg_start, start), min(seg_end, end)
+    words = _normalize_words(_cue_field(seg, "words"), cue_start, cue_end, window)
+    return {"start": cue_start, "end": cue_end, "text": text, **({"words": words} if words else {})}
 
 
 def _cues_from_segments(segments: list[Any], window: tuple[float, float]) -> list[dict[str, Any]]:
@@ -417,9 +450,18 @@ def resolve_cues(body: Any, clip: Clip, job: Job | None, video: Video | None) ->
 
 def _shift_cues(cues: list[dict[str, Any]], start: float) -> list[dict[str, Any]]:
     return [
-        {"start": max(0.0, float(cue["start"]) - start), "end": max(0.0, float(cue["end"]) - start), "text": cue["text"]}
+        {
+            "start": max(0.0, float(cue["start"]) - start),
+            "end": max(0.0, float(cue["end"]) - start),
+            "text": cue["text"],
+            **({"words": _shift_words(cue["words"], start)} if cue.get("words") else {}),
+        }
         for cue in cues
     ]
+
+
+def _shift_words(words: list[dict[str, Any]], start: float) -> list[dict[str, Any]]:
+    return [{**word, "start": max(0.0, word["start"] - start), "end": max(0.0, word["end"] - start)} for word in words]
 
 
 # ---------------------------------------------------------------------------
@@ -491,12 +533,16 @@ def validate_hook_band(duration: float, hook: tuple[float, float] | None) -> Non
 
 def _write_ass(plan: RetrimPlan, output: Path) -> None:
     style = ass_generator.ass_style_for(plan.config.caption_style)
+    animation = plan.config.caption_animation
     if plan.hook:
         ass_generator.generate_hooked_ass(
-            plan.cues, plan.start, plan.end, plan.hook[0], plan.hook[1], output, title=plan.title, style=style
+            plan.cues, plan.start, plan.end, plan.hook[0], plan.hook[1], output,
+            title=plan.title, style=style, animation=animation,
         )
         return
-    ass_generator.write_ass_file(_shift_cues(plan.cues, plan.start), output, title=plan.title, style=style)
+    ass_generator.write_ass_file(
+        _shift_cues(plan.cues, plan.start), output, title=plan.title, style=style, animation=animation
+    )
 
 
 def _render_trimmed(plan: RetrimPlan, output: Path) -> None:
@@ -667,6 +713,7 @@ def _apply_result(db: Any, clip: Clip, plan: RetrimPlan, output: Path) -> None:
                 **meta,
                 "last_file": str(output),
                 "caption_style": plan.config.caption_style,
+                "caption_animation": plan.config.caption_animation,
                 "watermark_path": plan.config.watermark_path,
                 "watermark_asset_id": plan.config.watermark_asset_id,
                 "watermark_position": plan.config.watermark_position,

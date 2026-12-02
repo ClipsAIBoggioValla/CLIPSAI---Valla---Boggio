@@ -528,13 +528,41 @@ def _segmento_shift(s: dict, clip_start: float, clip_end: float) -> dict | None:
     cs = max(st, clip_start)
     ce = min(en, clip_end)
     if ce > cs:
-        return {
+        shifted = {
             "start": cs - clip_start,
             "end": ce - clip_start,
             "text": txt,
             "emoji": s.get("emoji"),  # issue #117
         }
+        words = _words_shift(s.get("words"), cs, ce, clip_start)
+        if words:
+            shifted["words"] = words
+        return shifted
     return None
+
+
+def _words_shift(words: Any, start: float, end: float, base: float) -> list[dict[str, Any]]:
+    if not isinstance(words, list):
+        return []
+    return [
+        shifted
+        for word in words
+        if (shifted := _shift_word(word, start, end, base)) is not None
+    ]
+
+
+def _shift_word(word: Any, start: float, end: float, base: float) -> dict[str, Any] | None:
+    if not isinstance(word, dict):
+        return None
+    try:
+        word_start = max(start, float(word["start"]))
+        word_end = min(end, float(word["end"]))
+    except (KeyError, TypeError, ValueError):
+        return None
+    text = str(word.get("text") or word.get("word") or "").strip()
+    if not text or word_end <= word_start:
+        return None
+    return {"start": word_start - base, "end": word_end - base, "text": text}
 
 
 def _emojis_en_ventana(emojis: list[dict] | None, clip_start: float, clip_end: float) -> list[dict]:
@@ -580,13 +608,16 @@ def _clip_titulo_desde_segmentos(segments: list[dict], clip_start: float, clip_e
     return clipped
 
 
-def _call_with_style(renderer: Any, args: tuple, kwargs: dict, style: str | None) -> Any:
-    if style is None:
-        return renderer(*args, **kwargs)
-    return renderer(*args, **kwargs, style=style)
+def _call_with_style(renderer: Any, args: tuple, kwargs: dict, style: str | None, animation: str = "none") -> Any:
+    options = dict(kwargs)
+    if style is not None:
+        options["style"] = style
+    if animation != "none":
+        options["animation"] = animation
+    return renderer(*args, **options)
 
 
-def _ass_teaser(clip_start: float, clip_end: float, segments: list[dict], hook_sel: tuple, ass_path_obj: Path, clip_title: str | None, style: str | None = None) -> None:
+def _ass_teaser(clip_start: float, clip_end: float, segments: list[dict], hook_sel: tuple, ass_path_obj: Path, clip_title: str | None, style: str | None = None, animation: str = "none") -> None:
     """ASS con hook: desplaza los subtítulos por el teaser antepuesto.
 
     La ventana se normaliza a ~5s (issue #116) para que el shift del ASS
@@ -599,7 +630,7 @@ def _ass_teaser(clip_start: float, clip_end: float, segments: list[dict], hook_s
     hs, he = _normalizar_ventana_hook(hs, he, clip_start, clip_end)
     # Convertir segments a SubtitleSegment type
     segs_for_ass = [
-        {"start": float(s["start"]), "end": float(s["end"]), "text": str(s["text"]), "emoji": s.get("emoji")}
+        {"start": float(s["start"]), "end": float(s["end"]), "text": str(s["text"]), "emoji": s.get("emoji"), **({"words": s["words"]} if s.get("words") else {})}
         for s in segments
     ]
     _call_with_style(
@@ -607,20 +638,21 @@ def _ass_teaser(clip_start: float, clip_end: float, segments: list[dict], hook_s
         (segs_for_ass, clip_start, clip_end, hs, he, ass_path_obj),
         {"title": clip_title or "clipsai"},
         style,
+        animation,
     )
     logger.info("[jobs] ASS hooked generado %s (hook %.1f-%.1f, teaser normalizado 5s)", ass_path_obj, hs, he)
 
 
-def _ass_simple(clip_start: float, clip_end: float, segments: list[dict], ass_path_obj: Path, clip_title: str | None, style: str | None = None) -> None:
+def _ass_simple(clip_start: float, clip_end: float, segments: list[dict], ass_path_obj: Path, clip_title: str | None, style: str | None = None, animation: str = "none") -> None:
     """ASS simple: subtítulos dentro de la ventana del clip."""
     clipped = _clip_titulo_desde_segmentos(segments, clip_start, clip_end)
     from ..services.ass_generator import write_ass_file
 
-    _call_with_style(write_ass_file, (clipped, ass_path_obj), {"title": clip_title or "clipsai"}, style)
+    _call_with_style(write_ass_file, (clipped, ass_path_obj), {"title": clip_title or "clipsai"}, style, animation)
     logger.info("[jobs] ASS simple generado %s (%s segs)", ass_path_obj, len(clipped))
 
 
-def _generar_ass(clip_start: float, clip_end: float, segments: list[dict], hook_sel: tuple | None, hook_mode: str, clip_title: str | None, style: str | None = None) -> Path | None:
+def _generar_ass(clip_start: float, clip_end: float, segments: list[dict], hook_sel: tuple | None, hook_mode: str, clip_title: str | None, style: str | None = None, animation: str = "none") -> Path | None:
     """Prepara el archivo ASS (hooked o simple). None si la generación falla."""
     try:
         tmp_ass = tempfile.NamedTemporaryFile(suffix=".ass", delete=False)
@@ -632,7 +664,7 @@ def _generar_ass(clip_start: float, clip_end: float, segments: list[dict], hook_
         else:
             renderer = _ass_simple
             args = (clip_start, clip_end, segments, ass_path_obj, clip_title)
-        _call_with_style(renderer, args, {}, style)
+        _call_with_style(renderer, args, {}, style, animation)
         return ass_path_obj
     except Exception as e:
         logger.warning("[jobs] ASS generación fallo, continuará sin ASS: %s", e)
@@ -787,8 +819,9 @@ def _render_clip_with_ass_and_hook(
     # Preparar ASS
     hook_mode = _modo_de_hook(hook_sel)
     style = ass_style_for(render_config.caption_style) if render_config else None
+    animation = render_config.caption_animation if render_config else "none"
     ass_args = (clip_start, clip_end, segments_con_emoji, hook_sel, hook_mode, clip_title)
-    ass_path_obj = _call_with_style(_generar_ass, ass_args, {}, style) if segments_con_emoji else None
+    ass_path_obj = _call_with_style(_generar_ass, ass_args, {}, style, animation) if segments_con_emoji else None
 
     # Construir el clip intermedio; todos los caminos pasan obligatoriamente por crop 9:16.
     try:
@@ -1126,7 +1159,11 @@ def _segmento_cache_valido(raw_segment: Any) -> dict | None:
     except (KeyError, TypeError, ValueError):
         return None
     if text and end_time > start_time >= 0:
-        return {"start": start_time, "end": end_time, "text": text}
+        result = {"start": start_time, "end": end_time, "text": text}
+        words = _words_shift(raw_segment.get("words"), start_time, end_time, 0.0)
+        if words:
+            result["words"] = words
+        return result
     return None
 
 

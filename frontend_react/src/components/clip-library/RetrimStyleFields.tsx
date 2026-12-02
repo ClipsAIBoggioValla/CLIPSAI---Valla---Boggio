@@ -1,9 +1,12 @@
-import type { CaptionStyle, SfxMood, WatermarkAsset, WatermarkPosition } from '@/types/api'
+import type { CaptionAnimation, CaptionStyle, SfxMood, WatermarkAsset, WatermarkPosition } from '@/types/api'
 
 interface RetrimStyleFieldsProps {
   captionStyles: CaptionStyle[]
   captionStyleLabels?: Partial<Record<CaptionStyle, string>>
   captionStyle: CaptionStyle
+  captionAnimations: CaptionAnimation[]
+  captionAnimationLabels?: Partial<Record<CaptionAnimation, string>>
+  captionAnimation: CaptionAnimation
   watermarkAssets: WatermarkAsset[]
   watermarkAssetId: string
   watermarkPosition: WatermarkPosition
@@ -15,6 +18,7 @@ interface RetrimStyleFieldsProps {
   retrimLimit: number
   disabled: boolean
   onChangeCaptionStyle: (value: CaptionStyle) => void
+  onChangeCaptionAnimation: (value: CaptionAnimation) => void
   onChangeWatermarkAsset: (value: string) => void
   onChangeWatermarkPosition: (value: WatermarkPosition) => void
   onChangeWatermarkScale: (value: number) => void
@@ -31,11 +35,18 @@ const SFX_LABELS: Record<SfxMood, string> = {
   none: 'Sin sonido',
 }
 
+const ANIMATION_LABELS: Record<CaptionAnimation, string> = {
+  none: 'Sin animación',
+  word_pop: 'Pop por palabra',
+  karaoke: 'Karaoke por palabra',
+}
+
 export default function RetrimStyleFields(props: RetrimStyleFieldsProps) {
   const {
-    captionStyles, captionStyleLabels, captionStyle, watermarkAssets, watermarkAssetId, watermarkPosition, watermarkScale, watermarkOpacity,
+    captionStyles, captionStyleLabels, captionStyle, captionAnimations, captionAnimationLabels, captionAnimation,
+    watermarkAssets, watermarkAssetId, watermarkPosition, watermarkScale, watermarkOpacity,
     enableHook, sfxMood, retrimCount, retrimLimit, disabled,
-    onChangeCaptionStyle, onChangeWatermarkAsset, onChangeWatermarkPosition, onChangeWatermarkScale,
+    onChangeCaptionStyle, onChangeCaptionAnimation, onChangeWatermarkAsset, onChangeWatermarkPosition, onChangeWatermarkScale,
     onChangeWatermarkOpacity, onUploadWatermark, onChangeHook, onChangeSfx,
   } = props
   const styles = captionStyles
@@ -51,6 +62,22 @@ export default function RetrimStyleFields(props: RetrimStyleFieldsProps) {
           className="form-control-custom"
         >
           {styles.map((style) => <option key={style} value={style}>{captionStyleLabels?.[style] ?? style}</option>)}
+        </select>
+      </div>
+      <div>
+        <label className="form-label-custom" htmlFor="retrim-caption-animation">Animación de subtítulos</label>
+        <select
+          id="retrim-caption-animation"
+          value={captionAnimation}
+          disabled={disabled || captionAnimations.length === 0}
+          onChange={(event) => onChangeCaptionAnimation(event.target.value as CaptionAnimation)}
+          className="form-control-custom"
+        >
+          {captionAnimations.map((animation) => (
+            <option key={animation} value={animation}>
+              {captionAnimationLabels?.[animation] ?? ANIMATION_LABELS[animation]}
+            </option>
+          ))}
         </select>
       </div>
       <div>

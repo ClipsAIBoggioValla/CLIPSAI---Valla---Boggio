@@ -123,6 +123,7 @@ export interface ReRenderResponse {
 }
 
 export type CaptionStyle = 'karaoke_yellow' | 'neon_green' | 'minimal_white'
+export type CaptionAnimation = 'none' | 'word_pop' | 'karaoke'
 
 export type SfxMood = 'tension' | 'impact' | 'transition' | 'none'
 
@@ -130,10 +131,18 @@ export interface RetrimSubtitleCue {
   start: number
   end: number
   text: string
+  words?: RetrimSubtitleWord[] | null
+}
+
+export interface RetrimSubtitleWord {
+  start: number
+  end: number
+  text: string
 }
 
 export interface RetrimRenderConfig {
   caption_style?: CaptionStyle
+  caption_animation?: CaptionAnimation
   enable_auto_crop?: boolean
   watermark_path?: string | null
   watermark_asset_id?: string | null
@@ -183,6 +192,9 @@ export interface RetrimOptions {
   caption_styles: CaptionStyle[]
   caption_style_labels?: Partial<Record<CaptionStyle, string>>
   default_caption_style: CaptionStyle
+  caption_animations: CaptionAnimation[]
+  caption_animation_labels?: Partial<Record<CaptionAnimation, string>>
+  default_caption_animation: CaptionAnimation
   has_hook: boolean
   watermark_asset_id: string | null
   watermark_position: WatermarkPosition
