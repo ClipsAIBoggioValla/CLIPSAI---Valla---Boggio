@@ -551,6 +551,8 @@ def _defaults_runpod(result: dict[str, Any], vp: Any, tp: Any) -> dict[str, Any]
     result.setdefault("engine", "runpod")
     result.setdefault("video", str(vp))
     result.setdefault("transcription", str(tp) if tp.is_file() else "")
+    if "picos_rms" not in result:
+        result["picos_rms"] = _picos_zoom_de_video(Path(vp))
     return result
 
 
@@ -809,6 +811,29 @@ def _limpiar_wav_temporal(wav_path: str | None, log: Any) -> None:
         pass
 
 
+def _picos_zoom_de_video(video_path: Path) -> list[float]:
+    """Obtiene timestamps de énfasis RMS del audio fuente; vacío si falla el análisis."""
+    wav_path = None
+    try:
+        import librosa
+        from audio_analyzer import _picos_para_zoom, calcular_rms
+
+        with tempfile.NamedTemporaryFile(suffix=".wav", delete=False) as audio_tmp:
+            wav_path = audio_tmp.name
+        subprocess.run(
+            ["ffmpeg", "-v", "error", "-y", "-i", str(video_path), "-vn", "-ac", "1", "-ar", "16000", "-c:a", "pcm_s16le", wav_path],
+            capture_output=True, timeout=300,
+        )
+        audio, sample_rate = librosa.load(wav_path, sr=None, mono=True)
+        rms, times = calcular_rms(audio, sample_rate)
+        return _picos_para_zoom(rms, times)
+    except Exception:
+        return []
+    finally:
+        if wav_path:
+            _limpiar_wav_temporal(wav_path, logging.getLogger(__name__))
+
+
 def _es_error_no_audio(e: Exception) -> bool:
     """True si el error indica falta de audio/voz o fallo de FFmpeg."""
     texto = str(e)
@@ -999,6 +1024,7 @@ def _payload_claude(
         "transcription": str(tp),
         "carpeta_salida": "",
         "transcription_segments": native_segments,
+        "picos_rms": _picos_zoom_de_video(vp),
     }
 
 

@@ -88,6 +88,12 @@ class TestFfmpegZoompan:
     def test_top_k_acota_la_expresion(self) -> None:
         filtro = ffmpeg_service._filtro_zoompan([float(i) for i in range(20)])
         assert filtro.count("clip((it-") == ffmpeg_service.ZOOM_TOP_K
+        assert "max(max(" in filtro
+
+    def test_zoom_ignora_picos_invalidos_y_respeta_salida(self) -> None:
+        filtro = ffmpeg_service._filtro_zoompan([float("nan"), -1.0, 2.0], fps=25, width=720, height=1280)
+        assert filtro.count("clip((it-") == 1
+        assert "it-2.000" in filtro and "s=720x1280:fps=25" in filtro
 
 
 # ------------------------------------------------------------------ editor
@@ -202,6 +208,9 @@ SEGS_ABS = [
 
 
 class TestJobsEmoji:
+    def test_picos_se_recortan_y_se_hacen_relativos_al_clip(self) -> None:
+        assert jobs_router._picos_de_clip([9.9, 10.0, 12.25, 15.0, "bad"], 10.0, 15.0) == [0.0, 2.25]
+
     def test_emojis_en_ventana_excluye_el_fin(self) -> None:
         emojis = [{"segundo": 9.0}, {"segundo": 10.0}, {"segundo": 14.99}, {"segundo": 15.0}]
         assert jobs_router._emojis_en_ventana(emojis, 10.0, 15.0) == [

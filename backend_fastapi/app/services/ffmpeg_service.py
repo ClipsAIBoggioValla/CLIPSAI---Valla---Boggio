@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import math
 import subprocess
 from pathlib import Path
 
@@ -31,7 +32,7 @@ FILTRO_TEASER_BW = (
 ZOOM_MAX_BODY = 1.12
 ZOOM_RAMPA = 0.2               # 200ms de subida/bajada por pico
 ZOOM_TOP_K = 10                # máx. picos por clip (expresión acotada)
-ZOOM_FPS = 30                  # fps fijo: cero desfasaje A/V con nvenc
+ZOOM_FPS = 30                  # valor por defecto; el render puede pasar el FPS configurado
 
 
 def _ventana_pico(t_pico: float, rampa: float = ZOOM_RAMPA) -> str:
@@ -42,20 +43,46 @@ def _ventana_pico(t_pico: float, rampa: float = ZOOM_RAMPA) -> str:
     )
 
 
-def _filtro_zoompan(picos: list[float], fps: int = ZOOM_FPS, zoom_max: float = ZOOM_MAX_BODY) -> str:
+def _pico_valido(pico: object) -> float | None:
+    """Convierte un timestamp RMS finito y no negativo; None si es inválido."""
+    try:
+        value = float(pico)
+    except (TypeError, ValueError):
+        return None
+    return value if math.isfinite(value) and value >= 0 else None
+
+
+def _picos_validos(picos: list[float] | None) -> list[float]:
+    """Normaliza timestamps RMS válidos y los ordena cronológicamente."""
+    return sorted({value for pico in (picos or []) if (value := _pico_valido(pico)) is not None})
+
+
+def _max_zoom_expression(terms: list[str]) -> str:
+    """Combina términos de zoom con la función max binaria de FFmpeg."""
+    expression = terms[0]
+    for term in terms[1:]:
+        expression = f"max({expression},{term})"
+    return f"max({expression},0)"
+
+
+def _filtro_zoompan(
+    picos: list[float], fps: int = ZOOM_FPS, zoom_max: float = ZOOM_MAX_BODY,
+    width: int = 1080, height: int = 1920,
+) -> str:
     """zoompan guiado por picos RMS (issue #117): 1.0 -> 1.12 -> 1.0.
 
-    Usa `it` (tiempo de entrada; `t` no existe en vf_zoompan) y fps explícito
+    Usa `it` (tiempo de entrada; `t` no existe en vf_zoompan) y el fps configurado
     con d=1 para que la duración nunca se altere respecto al audio.
     Sin picos devuelve \"\" -> filtergraph estático (fallback CA-4).
     """
-    if not picos:
+    picos_validos = _picos_validos(picos)
+    if not picos_validos:
         return ""
-    picos_acotados = sorted(picos)[:ZOOM_TOP_K]
-    terminos = ",".join(_ventana_pico(p) for p in picos_acotados)
+    picos_acotados = picos_validos[:ZOOM_TOP_K]
+    expression = _max_zoom_expression([_ventana_pico(p) for p in picos_acotados])
     return (
-        f"fps={fps},zoompan=z='1+{(zoom_max - 1):.2f}*max({terminos},0)':"
-        f"x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':d=1:s=1080x1920:fps={fps}"
+        f"fps={fps},zoompan=z='1+{(zoom_max - 1):.2f}*{expression}':"
+        f"x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':d=1:s={width}x{height}:fps={fps}"
     )
 
 
