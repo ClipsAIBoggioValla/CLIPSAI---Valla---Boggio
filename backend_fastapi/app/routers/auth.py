@@ -86,9 +86,11 @@ def registro(payload: UsuarioCreate, db: DbSession, request: Request) -> Usuario
         full_name=payload.full_name,
         is_admin=False,
     )
-    db.add(usuario)
-    grant_free_trial(db, usuario)
     try:
+        db.add(usuario)
+        # Insertar el usuario antes del ledger: el trial referencia usuarios.id.
+        db.flush()
+        grant_free_trial(db, usuario)
         db.commit()
     except IntegrityError as exc:
         db.rollback()
