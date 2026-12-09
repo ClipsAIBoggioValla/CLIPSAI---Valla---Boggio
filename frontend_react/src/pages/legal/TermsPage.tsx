@@ -22,7 +22,7 @@ export default function TermsPage() {
           ClipsAI es una plataforma que analiza videos largos mediante inteligencia artificial, identifica los
           momentos con mayor potencial viral, los corta en formato vertical 9:16 con subtítulos dinámicos y
           permite publicarlos en YouTube, Instagram y TikTok. Para publicar, tenés que conectar y autorizar
-          cada cuenta e iniciar la publicación o configurar una programación desde ClipsAI.
+          cada cuenta e iniciar la publicación desde ClipsAI.
         </p>
       </section>
 
@@ -39,8 +39,26 @@ export default function TermsPage() {
           configuración de seguridad de la plataforma. La revocación no retira publicaciones ya realizadas.
         </p>
         <p>
-          El uso de las plataformas conectadas también está sujeto a sus propios términos y políticas. Podés
-          solicitar la eliminación de tu cuenta y datos en <a href="/eliminacion-de-datos">Eliminación de datos</a>.
+          El uso de las plataformas conectadas también está sujeto a sus propios términos y políticas. El uso de
+          las API de Google se rige por la{' '}
+          <a
+            href="https://developers.google.com/terms/api-services-user-data-policy"
+            target="_blank"
+            rel="noopener noreferrer"
+          >
+            Google API Services User Data Policy
+          </a>
+          , incluidos los requisitos de Uso Limitado (Limited Use). El tratamiento de datos por parte de Google
+          se rige por la{' '}
+          <a href="https://policies.google.com/privacy" target="_blank" rel="noopener noreferrer">
+            Política de Privacidad de Google
+          </a>{' '}
+          y los{' '}
+          <a href="https://www.youtube.com/t/terms" target="_blank" rel="noopener noreferrer">
+            Términos de Servicio de YouTube
+          </a>
+          . Podés solicitar la eliminación de tu cuenta y datos en{' '}
+          <a href="/eliminacion-de-datos">Eliminación de datos</a>.
         </p>
       </section>
 
@@ -110,7 +128,7 @@ export default function TermsPage() {
         </p>
       </section>
 
-      <p className="legal-updated">Última actualización: noviembre de 2026</p>
+      <p className="legal-updated">Última actualización: diciembre de 2026</p>
     </LegalLayout>
   )
 }

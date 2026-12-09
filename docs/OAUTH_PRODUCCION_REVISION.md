@@ -44,7 +44,8 @@ de menús pueden variar; confirmar el flujo vigente en la consola antes de envia
   consola para el scope de carga. Adjuntar explicación de uso mínimo, enlaces legales públicos y grabación.
 - [ ] Antes de aprobar, usar modo de prueba solo con usuarios de prueba explícitos; para producción, comprobar
   que el estado/publicación de la app y el scope requerido estén aprobados y que no aparezca el aviso de app no
-  verificada.
+  verificada. Si la app queda en producción durante la revisión, definir `YOUTUBE_OAUTH_ALLOWED_EMAILS` con el
+  email de la cuenta de prueba para no exponer los scopes sin verificar a todos los usuarios.
 - [ ] Cargar el Client ID/Secret solo en el gestor de secretos del backend. Probar callback y publicación con
   un canal de prueba autorizado y confirmar resultado/error de API.
 
@@ -55,15 +56,17 @@ en la sección 5. No mostrar secretos ni tokens.
 
 - [ ] Configurar la app de producción con el producto de Instagram/API de publicación compatible con la
   cuenta; revisar que la cuenta de Instagram y la Página asociada cumplen los requisitos vigentes de Meta.
+- [ ] Mantener `META_GRAPH_VERSION` en una versión vigente (por defecto `v27.0`). Las versiones v18/v20
+  usadas antes ya no aceptan operaciones de publicación; el valor se puede sobreescribir por entorno.
 - [ ] En la configuración básica, completar nombre, icono, correo de contacto, dominio de la app y URLs HTTPS
   de privacidad y eliminación de datos. Usar `https://clipsai.xyz/eliminacion-de-datos` como instrucciones
   públicas de eliminación, salvo que el dashboard solicite un endpoint callback distinto.
 - [ ] Registrar el redirect URI exacto
   `https://api.clipsai.xyz/auth/social/instagram/callback` y comprobarlo contra `INSTAGRAM_REDIRECT_URI`.
-- [ ] Solicitar revisión/Advanced Access para `instagram_content_publish` y los permisos adicionales que
-  realmente usa la integración (`instagram_basic`, `pages_show_list`, `pages_read_engagement` y
-  `business_management`). Para cada permiso, aportar justificación, caso de uso y grabación funcional; quitar
-  permisos no necesarios si el flujo aprobado lo permite.
+- [ ] Solicitar revisión/Advanced Access para los permisos que realmente usa la integración:
+  `instagram_basic`, `instagram_content_publish` y `pages_show_list` (Facebook Login for Business). Para cada
+  permiso, aportar justificación, caso de uso y grabación funcional; no solicitar permisos que el flujo no
+  necesite.
 - [ ] Completar verificaciones de negocio/portafolio que el panel exija. Después de las aprobaciones, cambiar
   la app a **Live** y validar que el login y publicación funcionan con un usuario que no sea rol/tester de la
   app.
@@ -111,12 +114,14 @@ resultado de publicación.
 ### Grabación Google / YouTube
 
 1. En Integraciones, iniciar la conexión YouTube y mostrar el selector/autorización de Google.
-2. Mostrar el nombre de ClipsAI y los permisos visibles para consultar el canal y subir videos; aceptar con la
-   cuenta de prueba autorizada. Nunca grabar el formulario de contraseña.
-3. Volver a ClipsAI y mostrar el canal conectado. Seleccionar el clip propio, completar título y opciones de
-   publicación disponibles, y pulsar **Publicar en YouTube**.
-4. Mostrar el estado de carga/resultado y, si la cuenta de prueba lo permite, el video en YouTube Studio o en el
-   destino con su visibilidad claramente identificada. Finalizar mostrando cómo desconectar YouTube.
+2. Mostrar el nombre de ClipsAI y expandir **“Show all services” / “Ver todos los servicios”** para que se vean
+   `youtube.readonly` y `youtube.upload`; aceptar con la cuenta de prueba autorizada. Nunca grabar el formulario
+   de contraseña.
+3. Volver a ClipsAI y mostrar el canal conectado (demuestra `youtube.readonly`). Seleccionar el clip propio,
+   completar título y opciones de publicación disponibles, y pulsar **Publicar en YouTube**.
+4. Mostrar el estado de carga/resultado y el video subido en YouTube Studio o en el canal, con su título y
+   visibilidad (demuestra el impacto en la cuenta de origen y `youtube.upload`). Finalizar mostrando cómo
+   desconectar YouTube.
 
 ### Grabación Meta / Instagram
 
@@ -151,7 +156,7 @@ Nombre sugerido: `clipsai-oauth-youtube-review.mp4`, `clipsai-oauth-instagram-re
 | Proveedor | Variables de backend | Scope de publicación |
 | --- | --- | --- |
 | Google / YouTube | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `GOOGLE_REDIRECT_URI` | `youtube.upload` (el servicio también pide `youtube.readonly`) |
-| Meta / Instagram | `INSTAGRAM_CLIENT_ID`, `INSTAGRAM_CLIENT_SECRET`, `INSTAGRAM_REDIRECT_URI` | `instagram_content_publish` (el servicio pide scopes de cuenta/página adicionales) |
+| Meta / Instagram | `INSTAGRAM_CLIENT_ID`, `INSTAGRAM_CLIENT_SECRET`, `INSTAGRAM_REDIRECT_URI` | `instagram_content_publish` (el servicio también pide `instagram_basic` y `pages_show_list`) |
 | TikTok | `TIKTOK_CLIENT_KEY`, `TIKTOK_CLIENT_SECRET`, `TIKTOK_REDIRECT_URI`, `TIKTOK_SCOPES` | `video.publish` (también `video.upload` y `user.info.basic`) |
 
 Comprobaciones tras despliegue:

@@ -700,6 +700,7 @@ class TestSocialAuth:
     def test_youtube_connect_200(self, client, monkeypatch) -> None:
         from backend_fastapi.app.routers import social_auth as sa
 
+        monkeypatch.delenv("YOUTUBE_OAUTH_ALLOWED_EMAILS", raising=False)
         monkeypatch.setattr(sa, "yt_get_youtube_auth_url", lambda uid: "https://accounts.google.com/o/oauth2/auth")
         res = client.get("/auth/social/youtube/connect")
         assert res.status_code == 200
@@ -831,3 +832,20 @@ class TestPublishStream:
             assert "Token expirado" in str(res.json()["detail"])
         finally:
             no_auth_client.close()
+
+
+def test_youtube_connect_403_fuera_de_allowlist(client, monkeypatch) -> None:
+    monkeypatch.setenv("YOUTUBE_OAUTH_ALLOWED_EMAILS", "review@clipsai.xyz")
+    res = client.get("/auth/social/youtube/connect")
+    assert res.status_code == 403
+    assert "usuarios de prueba" in res.json()["detail"]
+
+
+def test_youtube_connect_200_dentro_de_allowlist(client, monkeypatch) -> None:
+    from backend_fastapi.app.routers import social_auth as sa
+
+    monkeypatch.setenv("YOUTUBE_OAUTH_ALLOWED_EMAILS", "user@example.com")
+    monkeypatch.setattr(sa, "yt_get_youtube_auth_url", lambda uid: "https://accounts.google.com/o/oauth2/auth")
+    res = client.get("/auth/social/youtube/connect")
+    assert res.status_code == 200
+    assert res.json()["auth_url"].startswith("https://accounts.google.com")
