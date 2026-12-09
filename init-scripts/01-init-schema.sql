@@ -141,7 +141,7 @@ CREATE TABLE IF NOT EXISTS credit_transactions (
         FOREIGN KEY (job_id) REFERENCES jobs (id)
         ON DELETE SET NULL ON UPDATE CASCADE,
     CONSTRAINT chk_credit_transactions_type
-        CHECK (transaction_type IN ('free_trial', 'usage', 'refund'))
+        CHECK (transaction_type IN ('free_trial', 'usage', 'refund', 'purchase'))
 );
 
 CREATE INDEX IF NOT EXISTS idx_credit_transactions_user_created

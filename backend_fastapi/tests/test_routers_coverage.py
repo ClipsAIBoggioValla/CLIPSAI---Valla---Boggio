@@ -116,13 +116,25 @@ class TestAuth:
         res = client.post("/auth/registro", json={"email": "a@example.com", "password": "123"})
         assert res.status_code == 422
 
-    def test_registro_409_por_integrity_error(self, client, db) -> None:
+    def test_registro_409_por_integrity_error_de_email(self, client, db) -> None:
         from sqlalchemy.exc import IntegrityError
 
-        db.commit_error = IntegrityError("dup", None, Exception("dup"))
+        db.commit_error = IntegrityError(
+            "dup", None, Exception('duplicate key value violates unique constraint "usuarios_email_key"')
+        )
         res = client.post("/auth/registro", json={"email": "race@example.com", "password": PASSWORD})
         assert res.status_code == 409
         assert db.added  # se hizo rollback tras el intento
+
+    def test_registro_500_por_integridad_no_email(self, client, db) -> None:
+        from sqlalchemy.exc import IntegrityError
+
+        db.commit_error = IntegrityError(
+            "null", None, Exception('null value in column "job_id" violates not-null constraint')
+        )
+        res = client.post("/auth/registro", json={"email": "schema@example.com", "password": PASSWORD})
+        assert res.status_code == 500
+        assert "No se pudo crear la cuenta" in res.json()["detail"]
 
     def test_alias_registro_raiz(self, client) -> None:
         res = client.post("/registro", json={"email": "alias@example.com", "password": PASSWORD})
