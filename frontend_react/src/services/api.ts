@@ -96,6 +96,22 @@ export const creditService = {
   },
 }
 
+export const billingService = {
+  getPlans(): Promise<import('@/types/api').BillingPlan[]> {
+    return http.get<import('@/types/api').BillingPlan[]>('/billing/plans')
+  },
+  createCheckout(provider: string, plan: string): Promise<import('@/types/api').CheckoutResponse> {
+    return request<import('@/types/api').CheckoutResponse>('/billing/checkout', {
+      method: 'POST',
+      body: JSON.stringify({ provider, plan }),
+      headers: { 'Content-Type': 'application/json' },
+    })
+  },
+  getPurchases(): Promise<import('@/types/api').PurchaseRead[]> {
+    return http.get<import('@/types/api').PurchaseRead[]>('/billing/purchases')
+  },
+}
+
 export const metricsService = {
   getMetrics(): Promise<import('@/types/api').MetricsResponse> {
     return http.get<import('@/types/api').MetricsResponse>('/metrics')
@@ -130,6 +146,14 @@ export const clipService = {
   },
   getRetrimOptions(clipId: string): Promise<import('@/types/api').RetrimOptions> {
     return http.get<import('@/types/api').RetrimOptions>(`/clips/${clipId}/retrim/options`)
+  },
+  listWatermarks(): Promise<import('@/types/api').WatermarkAsset[]> {
+    return http.get<import('@/types/api').WatermarkAsset[]>('/clips/watermarks')
+  },
+  uploadWatermark(image: File): Promise<import('@/types/api').WatermarkAsset> {
+    const form = new FormData()
+    form.append('image', image, image.name)
+    return http.post<import('@/types/api').WatermarkAsset>('/clips/watermarks', form, { timeout: 30000 })
   },
 
   list(params?: { video_id?: string; status?: string }): Promise<ClipResponse[]> {

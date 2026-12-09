@@ -26,6 +26,7 @@ from ..database import SessionLocal
 from ..deps import CurrentUser, DbSession
 from ..models import Job, JobStatus, Video
 from ..schemas import JobResponse
+from ..services.ass_generator import ass_style_for
 from ..services.transcript_utils import parse_transcript_text_to_segments
 from ..services.credits_service import debit_job_credits, refund_job_credits, resolve_video_duration
 from ..services.credits_policy import is_credits_exempt
@@ -435,6 +436,25 @@ def _validar_args_render(
         raise
 
 
+def _picos_de_clip(picos: Any, clip_start: float, clip_end: float) -> list[float]:
+    """Limita los picos RMS al clip y convierte sus tiempos a base cero."""
+    if not isinstance(picos, list):
+        return []
+    return [
+        round(timestamp - clip_start, 3)
+        for pico in picos
+        if (timestamp := _timestamp_pico(pico)) is not None and clip_start <= timestamp < clip_end
+    ]
+
+
+def _timestamp_pico(pico: Any) -> float | None:
+    """Timestamp RMS convertido a float o None si no es válido."""
+    try:
+        return float(pico)
+    except (TypeError, ValueError):
+        return None
+
+
 def _modo_hook_sel(hook_sel: tuple[float, float, dict | None]) -> str:
     """Modo del hook para la validación de argumentos."""
     hook_meta = hook_sel[2] if isinstance(hook_sel[2], dict) else {}
@@ -527,13 +547,41 @@ def _segmento_shift(s: dict, clip_start: float, clip_end: float) -> dict | None:
     cs = max(st, clip_start)
     ce = min(en, clip_end)
     if ce > cs:
-        return {
+        shifted = {
             "start": cs - clip_start,
             "end": ce - clip_start,
             "text": txt,
             "emoji": s.get("emoji"),  # issue #117
         }
+        words = _words_shift(s.get("words"), cs, ce, clip_start)
+        if words:
+            shifted["words"] = words
+        return shifted
     return None
+
+
+def _words_shift(words: Any, start: float, end: float, base: float) -> list[dict[str, Any]]:
+    if not isinstance(words, list):
+        return []
+    return [
+        shifted
+        for word in words
+        if (shifted := _shift_word(word, start, end, base)) is not None
+    ]
+
+
+def _shift_word(word: Any, start: float, end: float, base: float) -> dict[str, Any] | None:
+    if not isinstance(word, dict):
+        return None
+    try:
+        word_start = max(start, float(word["start"]))
+        word_end = min(end, float(word["end"]))
+    except (KeyError, TypeError, ValueError):
+        return None
+    text = str(word.get("text") or word.get("word") or "").strip()
+    if not text or word_end <= word_start:
+        return None
+    return {"start": word_start - base, "end": word_end - base, "text": text}
 
 
 def _emojis_en_ventana(emojis: list[dict] | None, clip_start: float, clip_end: float) -> list[dict]:
@@ -579,7 +627,16 @@ def _clip_titulo_desde_segmentos(segments: list[dict], clip_start: float, clip_e
     return clipped
 
 
-def _ass_teaser(clip_start: float, clip_end: float, segments: list[dict], hook_sel: tuple, ass_path_obj: Path, clip_title: str | None) -> None:
+def _call_with_style(renderer: Any, args: tuple, kwargs: dict, style: str | None, animation: str = "none") -> Any:
+    options = dict(kwargs)
+    if style is not None:
+        options["style"] = style
+    if animation != "none":
+        options["animation"] = animation
+    return renderer(*args, **options)
+
+
+def _ass_teaser(clip_start: float, clip_end: float, segments: list[dict], hook_sel: tuple, ass_path_obj: Path, clip_title: str | None, style: str | None = None, animation: str = "none") -> None:
     """ASS con hook: desplaza los subtítulos por el teaser antepuesto.
 
     La ventana se normaliza a ~5s (issue #116) para que el shift del ASS
@@ -592,32 +649,41 @@ def _ass_teaser(clip_start: float, clip_end: float, segments: list[dict], hook_s
     hs, he = _normalizar_ventana_hook(hs, he, clip_start, clip_end)
     # Convertir segments a SubtitleSegment type
     segs_for_ass = [
-        {"start": float(s["start"]), "end": float(s["end"]), "text": str(s["text"]), "emoji": s.get("emoji")}
+        {"start": float(s["start"]), "end": float(s["end"]), "text": str(s["text"]), "emoji": s.get("emoji"), **({"words": s["words"]} if s.get("words") else {})}
         for s in segments
     ]
-    generate_hooked_ass(segs_for_ass, clip_start, clip_end, hs, he, ass_path_obj, title=clip_title or "clipsai")
+    _call_with_style(
+        generate_hooked_ass,
+        (segs_for_ass, clip_start, clip_end, hs, he, ass_path_obj),
+        {"title": clip_title or "clipsai"},
+        style,
+        animation,
+    )
     logger.info("[jobs] ASS hooked generado %s (hook %.1f-%.1f, teaser normalizado 5s)", ass_path_obj, hs, he)
 
 
-def _ass_simple(clip_start: float, clip_end: float, segments: list[dict], ass_path_obj: Path, clip_title: str | None) -> None:
+def _ass_simple(clip_start: float, clip_end: float, segments: list[dict], ass_path_obj: Path, clip_title: str | None, style: str | None = None, animation: str = "none") -> None:
     """ASS simple: subtítulos dentro de la ventana del clip."""
     clipped = _clip_titulo_desde_segmentos(segments, clip_start, clip_end)
     from ..services.ass_generator import write_ass_file
 
-    write_ass_file(clipped, ass_path_obj, title=clip_title or "clipsai")
+    _call_with_style(write_ass_file, (clipped, ass_path_obj), {"title": clip_title or "clipsai"}, style, animation)
     logger.info("[jobs] ASS simple generado %s (%s segs)", ass_path_obj, len(clipped))
 
 
-def _generar_ass(clip_start: float, clip_end: float, segments: list[dict], hook_sel: tuple | None, hook_mode: str, clip_title: str | None) -> Path | None:
+def _generar_ass(clip_start: float, clip_end: float, segments: list[dict], hook_sel: tuple | None, hook_mode: str, clip_title: str | None, style: str | None = None, animation: str = "none") -> Path | None:
     """Prepara el archivo ASS (hooked o simple). None si la generación falla."""
     try:
         tmp_ass = tempfile.NamedTemporaryFile(suffix=".ass", delete=False)
         tmp_ass.close()
         ass_path_obj = Path(tmp_ass.name)
         if hook_sel and hook_mode == "teaser":
-            _ass_teaser(clip_start, clip_end, segments, hook_sel, ass_path_obj, clip_title)
+            renderer = _ass_teaser
+            args = (clip_start, clip_end, segments, hook_sel, ass_path_obj, clip_title)
         else:
-            _ass_simple(clip_start, clip_end, segments, ass_path_obj, clip_title)
+            renderer = _ass_simple
+            args = (clip_start, clip_end, segments, ass_path_obj, clip_title)
+        _call_with_style(renderer, args, {}, style, animation)
         return ass_path_obj
     except Exception as e:
         logger.warning("[jobs] ASS generación fallo, continuará sin ASS: %s", e)
@@ -694,12 +760,33 @@ def _meta_render_final(meta: dict, hook_sel: tuple | None, hook_mode: str) -> No
         meta["render"] = "hook" if hook_sel else "cut"
 
 
-def _reframar_y_quemar(trimmed_path: Path, reframed_path: Path, ass_path_obj: Path | None, final_path: Path, hook_sel: tuple | None, hook_mode: str, meta: dict) -> None:
+def _picos_post_teaser(picos: list[float] | None, hook_sel: tuple | None, hook_mode: str) -> list[float]:
+    """Alinea los picos del cuerpo tras el teaser concatenado."""
+    peaks = list(picos) if picos else []
+    if not hook_sel or hook_mode != "teaser":
+        return peaks
+    from ..services.ffmpeg_service import HOOK_TEASER_DURACION
+
+    return [peak + HOOK_TEASER_DURACION for peak in peaks]
+
+
+def _reframar_y_quemar(
+    trimmed_path: Path, reframed_path: Path, ass_path_obj: Path | None, final_path: Path,
+    hook_sel: tuple | None, hook_mode: str, meta: dict, picos: list[float] | None = None,
+    layout: str = "single_9_16", render_config: RenderConfig | None = None,
+) -> None:
     """b+c) Reencuadre 9:16 obligatorio y quemado del ASS sobre el archivo reencuadrado."""
     from ..services.editor import reframe_video
 
     _logear_probe_reframe(trimmed_path)
-    reframe_video(trimmed_path, reframed_path, aspect_ratio="9:16")
+    config = render_config if render_config is not None else RenderConfig()
+    width, height = (int(value) for value in config.resolution.split("x"))
+    zoom_peaks = _picos_post_teaser(picos, hook_sel, hook_mode)
+    reframe_video(
+        trimmed_path, reframed_path, aspect_ratio="9:16", picos=zoom_peaks, layout=layout,
+        width=width, height=height, fps=config.fps,
+        allow_stream_copy=_stream_copy_sin_transforms(ass_path_obj, config),
+    )
     meta["aspect_ratio"] = "9:16"
 
     _quemar_ass_o_mover(ass_path_obj, reframed_path, final_path, meta)
@@ -709,6 +796,18 @@ def _reframar_y_quemar(trimmed_path: Path, reframed_path: Path, ass_path_obj: Pa
         meta["render"],
         final_path,
     )
+
+
+def _stream_copy_sin_transforms(ass_path_obj: Path | None, config: RenderConfig) -> bool:
+    """Autoriza copia directa solo cuando no quedan filtros de salida pendientes."""
+    if ass_path_obj and ass_path_obj.is_file():
+        return False
+    return not _config_has_pending_filters(config)
+
+
+def _config_has_pending_filters(config: RenderConfig) -> bool:
+    """Detecta transformaciones adicionales declaradas en RenderConfig."""
+    return bool(config.watermark or config.outro_path or config.loudnorm_enabled)
 
 
 def _modo_de_hook(hook_sel: tuple | None) -> str:
@@ -732,6 +831,48 @@ def _limpiar_ass_temporal(ass_path_obj: Path | None) -> None:
             pass
 
 
+def _hook_render_habilitado(hook_sel: tuple | None, enabled: bool, clip_index: int) -> tuple | None:
+    """Aplica la opción de desactivar teaser sin alterar el fallback de render."""
+    if enabled:
+        return hook_sel
+    logger.info("[jobs] enable_hook_teaser=False — render sin teaser para clip %s", clip_index)
+    return None
+
+
+def _ass_para_render(
+    clip_start: float, clip_end: float, segments: list[dict], hook_sel: tuple | None,
+    clip_title: str | None, emojis: list[dict] | None, render_config: RenderConfig | None,
+) -> tuple[Path | None, str]:
+    """Genera el ASS opcional y devuelve también el modo de hook."""
+    hook_mode = _modo_de_hook(hook_sel)
+    style = ass_style_for(render_config.caption_style) if render_config else None
+    animation = render_config.caption_animation if render_config else "none"
+    segments_con_emoji = _emojis_a_segmentos(segments, emojis, clip_start, clip_end)
+    ass_args = (clip_start, clip_end, segments_con_emoji, hook_sel, hook_mode, clip_title)
+    ass_path = _call_with_style(_generar_ass, ass_args, {}, style, animation) if segments_con_emoji else None
+    return ass_path, hook_mode
+
+
+def _render_clip_temporal(
+    src: Path, clip_start: float, clip_end: float, hook_sel: tuple | None, hook_mode: str,
+    ass_path: Path | None, final_path: Path, meta: dict, clip_index: int,
+    render_config: RenderConfig | None, picos_zoom: list[float] | None, layout: str,
+) -> None:
+    """Ejecuta recorte, reencuadre, subtítulos y marca dentro del temporal."""
+    with tempfile.TemporaryDirectory(prefix=f"clipsai_render_{clip_index}_") as temp_dir:
+        temp_root = Path(temp_dir)
+        trimmed_path = temp_root / "trimmed.mp4"
+        reframed_path = temp_root / "reframed_9x16.mp4"
+        sfx_mood = render_config.sfx_mood if render_config else "transition"
+        _cortar_clip_intermedio(src, clip_start, clip_end, hook_sel, hook_mode, trimmed_path, sfx_mood)
+        _exigir_trimmed_valido(trimmed_path)
+        _reframar_y_quemar(
+            trimmed_path, reframed_path, ass_path, final_path, hook_sel, hook_mode, meta,
+            picos_zoom, layout, render_config,
+        )
+        _aplicar_watermark_local(final_path, render_config, meta)
+
+
 def _render_clip_with_ass_and_hook(
     video_path: str,
     clip_start: float,
@@ -745,6 +886,8 @@ def _render_clip_with_ass_and_hook(
     sfx_mood: str = "transition",
     emojis: list[dict] | None = None,
     render_config: RenderConfig | None = None,
+    picos_zoom: list[float] | None = None,
+    layout: str = "single_9_16",
 ) -> tuple[str, dict]:
     """Construye cada clip en orden: recorte → crop 9:16 → subtítulos ASS.
 
@@ -752,42 +895,23 @@ def _render_clip_with_ass_and_hook(
     se ignora (cut directo + ASS simple sin shift).
     `emojis` (issue #117): emojis contextuales {segundo, emoji} del clip.
     """
-    if not enable_hook_teaser:
-        hook_sel = None
-        logger.info("[jobs] enable_hook_teaser=False — render sin teaser para clip %s", clip_index)
+    hook_sel = _hook_render_habilitado(hook_sel, enable_hook_teaser, clip_index)
     clip_start, clip_end = _validar_args_render(video_path, clip_start, clip_end, hook_sel, clip_index)
     meta: dict = {"hook_applied": False, "ass_applied": False, "render": "fallback"}
     src = Path(video_path)
     _validar_video_fuente(video_path, src)
-
-    # Emojis contextuales por grupo de subtítulos (issue #117).
-    segments_con_emoji = _emojis_a_segmentos(segments, emojis, clip_start, clip_end)
-
-    # Directorio final persistente
     out_dir = STORAGE_CLIPS_DIR / str(job_id)
     out_dir.mkdir(parents=True, exist_ok=True)
-    final_name = f"{job_id}_{clip_index:02d}.mp4"
-    final_path = out_dir / final_name
-
-    # Preparar ASS
-    hook_mode = _modo_de_hook(hook_sel)
-    ass_path_obj = _generar_ass(clip_start, clip_end, segments_con_emoji, hook_sel, hook_mode, clip_title) if segments_con_emoji else None
-
-    # Construir el clip intermedio; todos los caminos pasan obligatoriamente por crop 9:16.
+    final_path = out_dir / f"{job_id}_{clip_index:02d}.mp4"
+    ass_path_obj, hook_mode = _ass_para_render(
+        clip_start, clip_end, segments, hook_sel, clip_title, emojis, render_config,
+    )
     try:
-        with tempfile.TemporaryDirectory(prefix=f"clipsai_render_{clip_index}_") as temp_dir:
-            temp_root = Path(temp_dir)
-            trimmed_path = temp_root / "trimmed.mp4"
-            reframed_path = temp_root / "reframed_9x16.mp4"
-
-            # a) Recortar por timestamps (o componer primero el teaser y el clip).
-            _cortar_clip_intermedio(src, clip_start, clip_end, hook_sel, hook_mode, trimmed_path)
-
-            # b) Reencuadrar explícitamente a 9:16. Un error aborta el render, nunca usa 16:9.
-            _exigir_trimmed_valido(trimmed_path)
-            _reframar_y_quemar(trimmed_path, reframed_path, ass_path_obj, final_path, hook_sel, hook_mode, meta)
-            _aplicar_watermark_local(final_path, render_config, meta)
-            return str(final_path), meta
+        _render_clip_temporal(
+            src, clip_start, clip_end, hook_sel, hook_mode, ass_path_obj, final_path, meta,
+            clip_index, render_config, picos_zoom, layout,
+        )
+        return str(final_path), meta
     finally:
         _limpiar_ass_temporal(ass_path_obj)
 
@@ -1108,7 +1232,11 @@ def _segmento_cache_valido(raw_segment: Any) -> dict | None:
     except (KeyError, TypeError, ValueError):
         return None
     if text and end_time > start_time >= 0:
-        return {"start": start_time, "end": end_time, "text": text}
+        result = {"start": start_time, "end": end_time, "text": text}
+        words = _words_shift(raw_segment.get("words"), start_time, end_time, 0.0)
+        if words:
+            result["words"] = words
+        return result
     return None
 
 
@@ -1576,10 +1704,9 @@ def _validar_fuente_watermark_local(config: RenderConfig | None) -> None:
     """Limita paths locales a la carpeta de assets configurada, nunca paths arbitrarios."""
     if not config or not config.watermark or not config.watermark_path:
         return
-    allowed_root = os.getenv("CLIPSAI_BRAND_ASSETS_DIR", "").strip()
-    candidate = Path(config.watermark_path).resolve()
-    if not allowed_root or not candidate.is_relative_to(Path(allowed_root).resolve()) or not candidate.is_file():
-        raise HTTPException(status_code=422, detail="watermark_path debe ser un asset local habilitado.")
+    from ..services.watermark_service import validate_legacy_path
+
+    validate_legacy_path(config.watermark_path)
 
 
 def _aplicar_watermark_local(final_path: Path, config: RenderConfig | None, meta: dict) -> None:
@@ -1589,7 +1716,12 @@ def _aplicar_watermark_local(final_path: Path, config: RenderConfig | None, meta
         return
     from ..services.editor import overlay_watermark
 
-    overlay_watermark(final_path, watermark)
+    defaults = ("bottom_right", 0.204, 0.6)
+    options = (config.watermark_position, config.watermark_scale, config.watermark_opacity)
+    if options == defaults:
+        overlay_watermark(final_path, watermark)
+    else:
+        overlay_watermark(final_path, watermark, *options)
     meta["watermark_applied"] = True
 
 
@@ -1628,6 +1760,7 @@ def _renderar_clip_item(
             video.filepath, float(datos["start"]), float(datos["end"]), segments, hook_sel, job.id, idx,
             _titulo_recortado(datos["title"]), emojis=datos.get("emojis"),
             render_config=_render_config_de_job(job),
+            picos_zoom=datos.get("picos_zoom"), layout=datos.get("layout", "single_9_16"),
         )
         final_storage = final_path
         tipo_render = render_meta.get("render", "fallback")
@@ -1692,6 +1825,7 @@ def _renderizar_clips(
             continue
         datos = _parsear_clip_item(item, idx)
         datos["idx"] = idx
+        _agregar_zoom_datos(result, item, datos)
         hook_sel = _seleccionar_hook(item, datos, segments) if segments else None
         _log_ventana_clip(idx, datos, segments, hook_sel)
 
@@ -1701,6 +1835,20 @@ def _renderizar_clips(
         clips_to_create.append(_crear_clip_persistible(video, job, datos, base_tags, tags, final_storage))
 
     _completar_job_exitoso(db, job_id, result, clips_to_create, render_stats, segments)
+
+
+def _agregar_zoom_datos(result: Any, item: dict, datos: dict) -> None:
+    """Adjunta picos relativos y layout permitido al dato de render del clip."""
+    peaks = result.get("picos_rms", []) if isinstance(result, dict) else []
+    datos["picos_zoom"] = _picos_de_clip(peaks, float(datos["start"]), float(datos["end"]))
+    datos["layout"] = _layout_de_item(item)
+
+
+def _layout_de_item(item: dict) -> str:
+    """Layout válido indicado directamente o en tags del clip."""
+    tags = item.get("tags") if isinstance(item.get("tags"), dict) else {}
+    layout = item.get("layout") or tags.get("layout")
+    return layout if layout in ("single_9_16", "podcast_split", "gameplay_split") else "single_9_16"
 
 
 def _progreso_90(db: Any, job_id: uuid.UUID) -> None:
@@ -2046,10 +2194,14 @@ def create_job_for_video(
     credits_exempt: bool = False,
 ) -> Job:
     """Crea el job y agenda el pipeline compartido con la subida directa."""
-    _validar_fuente_watermark_local(render_config)
     video = video or db.get(Video, video_id)
     if video is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Video no encontrado")
+    if render_config is not None:
+        from ..services.watermark_service import normalize_config
+
+        render_config = normalize_config(render_config, video.user_id)
+        _validar_fuente_watermark_local(render_config)
     duration = resolve_video_duration(video)
     metadata = {"render_config": render_config.model_dump(exclude_none=True)} if render_config else None
     job = Job(id=uuid.uuid4(), video_id=video_id, status=JobStatus.PENDING.value, progress=0, result_metadata=metadata)

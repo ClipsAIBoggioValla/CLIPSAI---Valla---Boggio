@@ -10,10 +10,24 @@ ENV DEBIAN_FRONTEND=noninteractive \
 
 WORKDIR /app
 
+# Noto fonts are SIL OFL; DejaVu Sans remains for compatibility with emoji overrides.
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends ffmpeg \
+    && apt-get install -y --no-install-recommends ffmpeg fontconfig fonts-noto-core fonts-noto-color-emoji fonts-dejavu-core \
     && ffmpeg -version \
     && ffprobe -version \
+    && fc-cache -f \
+    && fc-match -f '%{family}\n' 'Noto Sans' | grep -q '^Noto Sans' \
+    && fc-match -f '%{family}\n' 'Noto Color Emoji' | grep -q 'Noto Color Emoji' \
+    && fc-match -f '%{family}\n' 'DejaVu Sans' | grep -q '^DejaVu Sans' \
+    && printf '%s\n' \
+        '[Script Info]' 'ScriptType: v4.00+' 'PlayResX: 320' 'PlayResY: 568' \
+        '[V4+ Styles]' \
+        'Format: Name,Fontname,Fontsize,PrimaryColour,SecondaryColour,OutlineColour,BackColour,Bold,Italic,Underline,StrikeOut,ScaleX,ScaleY,Spacing,Angle,BorderStyle,Outline,Shadow,Alignment,MarginL,MarginR,MarginV,Encoding' \
+        'Style: Default,Noto Sans,24,&H00FFFFFF,&H00000000,&H00000000,&H80000000,1,0,0,0,100,100,0,0,1,2,1,2,10,10,30,1' \
+        '[Events]' 'Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text' \
+        'Dialogue: 0,0:00:00.00,0:00:00.90,Default,,0,0,0,,FONT TEST' > /tmp/font-smoke.ass \
+    && ffmpeg -hide_banner -loglevel error -f lavfi -i color=c=black:s=320x568:d=1 -vf 'subtitles=/tmp/font-smoke.ass' -frames:v 1 -f null - \
+    && rm /tmp/font-smoke.ass \
     && rm -rf /var/lib/apt/lists/*
 
 # Install the same application dependencies as FastAPI plus the RunPod SDK.

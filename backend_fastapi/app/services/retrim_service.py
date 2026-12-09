@@ -19,13 +19,19 @@ import re
 import subprocess
 import tempfile
 import uuid
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
 from fastapi import HTTPException
 
+from backend.core.caption_catalog import (
+    DEFAULT_CAPTION_ANIMATION as CATALOG_DEFAULT_CAPTION_ANIMATION,
+    DEFAULT_CAPTION_STYLE as CATALOG_DEFAULT_CAPTION_STYLE,
+    canonical_caption_animation,
+    canonical_caption_style,
+)
 from backend.core.schemas import RenderConfig
 
 from ..models import Clip, Job, Video
@@ -36,12 +42,14 @@ logger = logging.getLogger(__name__)
 
 MIN_DURATION = 5.0
 MAX_DURATION = 90.0
+HOOK_MIN_OVERLAP = 1.0          # solape mínimo hook↔rango para conservar el teaser (issue #2)
 DEFAULT_MAX_RETRIMS = 3
 MAX_SUBTITLE_CUES = 500
 MAX_TEXT_CHARS = 20_000
 RETRIM_TAG = "_retrim"
 TMP_SUFFIX = ".retrim.tmp.mp4"
-DEFAULT_CAPTION_STYLE = "karaoke_yellow"
+DEFAULT_CAPTION_STYLE = CATALOG_DEFAULT_CAPTION_STYLE
+DEFAULT_CAPTION_ANIMATION = CATALOG_DEFAULT_CAPTION_ANIMATION
 
 
 @dataclass(frozen=True)
@@ -55,6 +63,7 @@ class RetrimPlan:
     hook: tuple[float, float] | None
     config: RenderConfig
     title: str
+    picos_zoom: list[float] = field(default_factory=list)
 
 
 # ---------------------------------------------------------------------------
@@ -74,6 +83,47 @@ def retrim_meta(clip: Clip) -> dict[str, Any]:
     """Metadata interna de re-trim almacenada en los tags del clip."""
     meta = _tags_dict(getattr(clip, "tags", None)).get(RETRIM_TAG)
     return dict(meta) if isinstance(meta, dict) else {}
+
+
+def _has_persisted_watermark(meta: dict[str, Any]) -> bool:
+    return "watermark_path" in meta or "watermark_asset_id" in meta
+
+
+def _watermark_enabled(meta: dict[str, Any]) -> bool:
+    return bool(meta.get("watermark_path") or meta.get("watermark_asset_id"))
+
+
+def _persist_watermark_updates(meta: dict[str, Any], updates: dict[str, Any]) -> None:
+    if _has_persisted_watermark(meta):
+        updates.update(
+            watermark_path=meta.get("watermark_path"),
+            watermark_asset_id=meta.get("watermark_asset_id"),
+            watermark=_watermark_enabled(meta),
+        )
+    for key in ("watermark_position", "watermark_scale", "watermark_opacity"):
+        if key in meta:
+            updates[key] = meta[key]
+
+
+def _persisted_render_updates(meta: dict[str, Any]) -> dict[str, Any]:
+    updates: dict[str, Any] = {}
+    style = canonical_caption_style(meta.get("caption_style"), fallback=None)
+    if style:
+        updates["caption_style"] = style
+    animation = canonical_caption_animation(meta.get("caption_animation"), fallback=None)
+    if animation:
+        updates["caption_animation"] = animation
+    _persist_watermark_updates(meta, updates)
+    mood = meta.get("sfx_mood")
+    if mood in ("tension", "impact", "transition", "none"):
+        updates["sfx_mood"] = mood
+    return updates
+
+
+def config_con_persistidos(clip: Clip | None, base: RenderConfig) -> RenderConfig:
+    """Combina una config base con valores válidos persistidos en ``_retrim``."""
+    meta = retrim_meta(clip) if clip is not None else {}
+    return RenderConfig.model_validate({**base.model_dump(), **_persisted_render_updates(meta)})
 
 
 def retrim_count(clip: Clip) -> int:
@@ -222,7 +272,32 @@ def _normalize_cue(cue: object, window: tuple[float, float]) -> dict[str, Any]:
         raise HTTPException(status_code=422, detail="Cue con end <= start.")
     if not _cue_in_window(cue_start, cue_end, window):
         raise HTTPException(status_code=422, detail="Cue fuera del rango del clip.")
-    return {"start": cue_start, "end": cue_end, "text": text}
+    words = _normalize_words(_cue_field(cue, "words"), cue_start, cue_end, window)
+    return {"start": cue_start, "end": cue_end, "text": text, **({"words": words} if words else {})}
+
+
+def _normalize_words(words: object, cue_start: float, cue_end: float, window: tuple[float, float]) -> list[dict[str, Any]]:
+    if not isinstance(words, list):
+        return []
+    return [
+        normalized
+        for word in words[:100]
+        if (normalized := _normalize_word(word, cue_start, cue_end, window)) is not None
+    ]
+
+
+def _normalize_word(
+    word: object, cue_start: float, cue_end: float, window: tuple[float, float]
+) -> dict[str, Any] | None:
+    try:
+        start, end = float(_cue_field(word, "start")), float(_cue_field(word, "end"))
+        text = str(_cue_field(word, "text") or "").strip()
+    except (TypeError, ValueError):
+        return None
+    clipped_start, clipped_end = max(start, cue_start), min(end, cue_end)
+    if not text or clipped_end <= clipped_start or not _cue_in_window(clipped_start, clipped_end, window):
+        return None
+    return {"start": clipped_start, "end": clipped_end, "text": text}
 
 
 def _normalize_cues(cues: list[object], window: tuple[float, float]) -> list[dict[str, Any]]:
@@ -329,7 +404,9 @@ def _seg_in_window(seg: object, window: tuple[float, float]) -> dict[str, Any] |
     if not _seg_overlaps(seg_start, seg_end, window):
         return None
     start, end = window
-    return {"start": max(seg_start, start), "end": min(seg_end, end), "text": text}
+    cue_start, cue_end = max(seg_start, start), min(seg_end, end)
+    words = _normalize_words(_cue_field(seg, "words"), cue_start, cue_end, window)
+    return {"start": cue_start, "end": cue_end, "text": text, **({"words": words} if words else {})}
 
 
 def _cues_from_segments(segments: list[Any], window: tuple[float, float]) -> list[dict[str, Any]]:
@@ -374,9 +451,18 @@ def resolve_cues(body: Any, clip: Clip, job: Job | None, video: Video | None) ->
 
 def _shift_cues(cues: list[dict[str, Any]], start: float) -> list[dict[str, Any]]:
     return [
-        {"start": max(0.0, float(cue["start"]) - start), "end": max(0.0, float(cue["end"]) - start), "text": cue["text"]}
+        {
+            "start": max(0.0, float(cue["start"]) - start),
+            "end": max(0.0, float(cue["end"]) - start),
+            "text": cue["text"],
+            **({"words": _shift_words(cue["words"], start)} if cue.get("words") else {}),
+        }
         for cue in cues
     ]
+
+
+def _shift_words(words: list[dict[str, Any]], start: float) -> list[dict[str, Any]]:
+    return [{**word, "start": max(0.0, word["start"] - start), "end": max(0.0, word["end"] - start)} for word in words]
 
 
 # ---------------------------------------------------------------------------
@@ -414,14 +500,50 @@ def hook_window(clip: Clip) -> tuple[float, float] | None:
     return _valid_hook(_hook_times(hook))
 
 
+def _hook_solapa(hook: tuple[float, float], start: float, end: float) -> bool:
+    """True si el hook conserva contenido real dentro del nuevo rango."""
+    return min(hook[1], end) - max(hook[0], start) >= HOOK_MIN_OVERLAP
+
+
+def hook_for_window(clip: Clip, start: float, end: float) -> tuple[float, float] | None:
+    """Hook aplicado solo si sigue dentro del nuevo rango (issue #2).
+
+    Sin solape suficiente el teaser se omite (hook=None) en vez de forzarse
+    dentro del clip, lo que duplicaba el inicio/fin del re-trim.
+    """
+    hook = hook_window(clip)
+    if hook is None or not _hook_solapa(hook, start, end):
+        return None
+    return hook
+
+
+def validate_hook_band(duration: float, hook: tuple[float, float] | None) -> None:
+    """422 claro si el teaser sigue activo y la duración cae fuera de 15-60s."""
+    if hook is None:
+        return
+    if not (ffmpeg_service.CLIP_DUR_MIN <= duration <= ffmpeg_service.CLIP_DUR_MAX):
+        raise HTTPException(
+            status_code=422,
+            detail=(
+                f"Con teaser el clip debe durar {ffmpeg_service.CLIP_DUR_MIN:.0f}-"
+                f"{ffmpeg_service.CLIP_DUR_MAX:.0f}s (recibido: {duration:.1f}s). "
+                "Desactivá el teaser (enable_hook_teaser=false) o ajustá el rango."
+            ),
+        )
+
+
 def _write_ass(plan: RetrimPlan, output: Path) -> None:
     style = ass_generator.ass_style_for(plan.config.caption_style)
+    animation = plan.config.caption_animation
     if plan.hook:
         ass_generator.generate_hooked_ass(
-            plan.cues, plan.start, plan.end, plan.hook[0], plan.hook[1], output, title=plan.title, style=style
+            plan.cues, plan.start, plan.end, plan.hook[0], plan.hook[1], output,
+            title=plan.title, style=style, animation=animation,
         )
         return
-    ass_generator.write_ass_file(_shift_cues(plan.cues, plan.start), output, title=plan.title, style=style)
+    ass_generator.write_ass_file(
+        _shift_cues(plan.cues, plan.start), output, title=plan.title, style=style, animation=animation
+    )
 
 
 def _render_trimmed(plan: RetrimPlan, output: Path) -> None:
@@ -457,26 +579,56 @@ def _scale_filter(width: int, height: int, fps: int) -> str:
     )
 
 
-def _overlay_filter(width: int, height: int, fps: int) -> str:
-    return (
-        f"[0:v]{_scale_filter(width, height, fps)}[base];"
-        "[1:v]scale=220:-1,format=rgba,colorchannelmixer=aa=0.6[wm];"
-        "[base][wm]overlay=W-w-24:H-h-48[outv]"
+def _overlay_filter(width: int, height: int, fps: int, config: RenderConfig | None = None) -> str:
+    config = config or RenderConfig()
+    return ffmpeg_service.build_watermark_filter(
+        width,
+        height,
+        config.watermark_position,
+        config.watermark_scale,
+        config.watermark_opacity,
+        _scale_filter(width, height, fps),
     )
 
 
-def _run_finalize(rendered: Path, final: Path, target: tuple[int, int, int], watermark: Path | None) -> None:
-    width, height, fps = target
-    cmd = ["ffmpeg", "-y", "-i", str(rendered)]
-    if watermark:
-        cmd += ["-loop", "1", "-i", str(watermark), "-filter_complex", _overlay_filter(width, height, fps), "-map", "[outv]", "-map", "0:a?"]
-    else:
-        cmd += ["-vf", _scale_filter(width, height, fps)]
-    cmd += ["-c:v", "libx264", "-preset", "ultrafast", "-crf", "18", "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart", str(final)]
+def _run_finalize(
+    rendered: Path,
+    final: Path,
+    target: tuple[int, int, int],
+    watermark: Path | None,
+    config: RenderConfig | None = None,
+    base_filter: str | None = None,
+) -> None:
+    cmd = _comando_finalize(rendered, final, target, watermark, config, base_filter)
     result = subprocess.run(cmd, capture_output=True, timeout=120)
     if result.returncode != 0:
         detail = result.stderr.decode(errors="ignore")[:600] if result.stderr else "sin stderr"
         raise HTTPException(status_code=500, detail=f"FFmpeg final falló: {detail}")
+
+
+def _opciones_marca(config: RenderConfig | None) -> tuple[str, float, float]:
+    """Opciones de watermark con defaults compatibles para llamadas antiguas."""
+    if config is None:
+        return "bottom_right", 0.204, 0.6
+    return config.watermark_position, config.watermark_scale, config.watermark_opacity
+
+
+def _comando_finalize(
+    rendered: Path, final: Path, target: tuple[int, int, int], watermark: Path | None,
+    config: RenderConfig | None, base_filter: str | None,
+) -> list[str]:
+    """Construye una sola pasada final de filtros, subtítulos y watermark."""
+    width, height, fps = target
+    final_filter = ",".join(part for part in (base_filter, _scale_filter(width, height, fps)) if part)
+    cmd = ["ffmpeg", "-y", "-i", str(rendered)]
+    if watermark:
+        position, scale, opacity = _opciones_marca(config)
+        graph = ffmpeg_service.build_watermark_filter(width, height, position, scale, opacity, final_filter)
+        cmd += ["-loop", "1", "-i", str(watermark), "-filter_complex", graph, "-map", "[outv]", "-map", "0:a?"]
+    else:
+        cmd += ["-vf", final_filter]
+    cmd += ["-c:v", "libx264", "-preset", "ultrafast", "-crf", "18", "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart", str(final)]
+    return cmd
 
 
 def _video_fps(path: Path) -> float | None:
@@ -492,14 +644,27 @@ def _video_fps(path: Path) -> float | None:
         return None
 
 
-def _finalize(rendered: Path, final: Path, config: RenderConfig) -> None:
+def _puede_mover_sin_finalize(
+    rendered: Path, target: tuple[int, int, int], watermark: Path | None, base_filter: str | None,
+) -> bool:
+    """True solo cuando el archivo ya cumple el target y no tiene filtros nuevos."""
+    if base_filter:
+        return False
+    if watermark:
+        return False
+    if target != (1080, 1920, 30):
+        return False
+    return _video_fps(rendered) == 30.0
+
+
+def _finalize(rendered: Path, final: Path, config: RenderConfig, base_filter: str | None = None) -> None:
     watermark = _watermark_path(config)
     width, height = str(config.resolution).split("x")
     target = (int(width), int(height), int(config.fps))
-    if watermark is None and target == (1080, 1920, 30) and _video_fps(rendered) == 30.0:
+    if _puede_mover_sin_finalize(rendered, target, watermark, base_filter):
         os.replace(rendered, final)
         return
-    _run_finalize(rendered, final, target, watermark)
+    _run_finalize(rendered, final, target, watermark, config, base_filter)
 
 
 def _default_clips_dir() -> Path:
@@ -532,14 +697,17 @@ def _render_pipeline(plan: RetrimPlan, output: Path) -> None:
     with tempfile.TemporaryDirectory(prefix="clipsai_retrim_") as tmp:
         root = Path(tmp)
         trimmed = root / "trimmed.mp4"
-        reframed = root / "reframed_9x16.mp4"
         ass_file = root / "subtitles.ass"
-        burned = root / "burned.mp4"
-        _render_trimmed(plan, trimmed)
-        editor.reframe_video(trimmed, reframed, aspect_ratio="9:16")
+        try:
+            _render_trimmed(plan, trimmed)
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=f"Rango o duración inválida para el render: {exc}") from exc
         _write_ass(plan, ass_file)
-        ffmpeg_service.burn_subtitles(reframed, ass_file, burned)
-        _finalize(burned, output, plan.config)
+        trajectory = editor._detectar_trayectoria_editor(trimmed)
+        peaks = [p + ffmpeg_service.HOOK_TEASER_DURACION for p in plan.picos_zoom] if plan.hook else plan.picos_zoom
+        base_filter = editor._filtro_reframe(peaks, trajectory)
+        base_filter += f",ass={ffmpeg_service.escape_subtitles_path(ass_file)}"
+        _finalize(trimmed, output, plan.config, base_filter)
 
 
 def _require_output(path: Path) -> None:
@@ -579,7 +747,13 @@ def _apply_result(db: Any, clip: Clip, plan: RetrimPlan, output: Path) -> None:
                 **meta,
                 "last_file": str(output),
                 "caption_style": plan.config.caption_style,
+                "caption_animation": plan.config.caption_animation,
                 "watermark_path": plan.config.watermark_path,
+                "watermark_asset_id": plan.config.watermark_asset_id,
+                "watermark_position": plan.config.watermark_position,
+                "watermark_scale": plan.config.watermark_scale,
+                "watermark_opacity": plan.config.watermark_opacity,
+                "sfx_mood": plan.config.sfx_mood,
             },
         },
     )

@@ -30,8 +30,13 @@ def _generate_ass(transcript: TranscriptData, config: RenderConfig, out: Path) -
     return ass_path
 
 
-def _auto_crop_filter() -> str:
-    return "crop=ih*9/16:ih:(in_w-ih*9/16)/2:0,scale=1080:1920:flags=lanczos"
+def _auto_crop_filter(width: int = 1080, height: int = 1920) -> str:
+    ratio = width / height
+    crop_width = f"if(gt(iw/ih,{ratio:.6f}),ih*{ratio:.6f},iw)"
+    crop_height = f"if(gt(iw/ih,{ratio:.6f}),ih,iw/{ratio:.6f})"
+    crop_x = f"if(gt(iw/ih,{ratio:.6f}),(iw-ih*{ratio:.6f})/2,0)"
+    crop_y = f"if(gt(iw/ih,{ratio:.6f}),0,(ih-iw/{ratio:.6f})/2)"
+    return f"crop='{crop_width}':'{crop_height}':'{crop_x}':'{crop_y}',scale={width}:{height}:flags=lanczos"
 
 
 def _ruta_valida(path: str | None) -> bool:
@@ -96,12 +101,19 @@ def _agregar_brand(vf_parts: list[str], config: RenderConfig) -> None:
 def _vf_parts_de(transcript: TranscriptData | None, config: RenderConfig, out_path: Path) -> list[str]:
     """Filtros de video según config y transcript."""
     vf_parts: list[str] = []
+    width, height = (int(value) for value in config.resolution.split("x"))
     if config.enable_auto_crop:
-        vf_parts.append(_auto_crop_filter())
+        vf_parts.append(_auto_crop_filter(width, height))
+    else:
+        vf_parts.append(
+            f"scale={width}:{height}:force_original_aspect_ratio=decrease,"
+            f"pad={width}:{height}:(ow-iw)/2:(oh-ih)/2"
+        )
 
     _agregar_subs(vf_parts, transcript, config, out_path)
 
     _agregar_brand(vf_parts, config)
+    vf_parts.append(f"fps={config.fps}")
     return vf_parts
 
 
@@ -129,6 +141,7 @@ async def render_clip(
     config: RenderConfig,
     transcript: TranscriptData | None = None,
     output_dir: str = "storage/renders",
+    output_path: str | None = None,
 ) -> str:
     src = _fuente_video(video_path)
     if not src.exists():
@@ -138,7 +151,8 @@ async def render_clip(
 
     out_dir = Path(output_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
-    out_path = out_dir / f"{candidate.clip_id}.mp4"
+    out_path = Path(output_path) if output_path else out_dir / f"{candidate.clip_id}.mp4"
+    out_path.parent.mkdir(parents=True, exist_ok=True)
 
     vf = _vf_final(_vf_parts_de(transcript, config, out_path))
 

@@ -244,15 +244,13 @@ def _crear_cuenta_youtube(
     platform_username: str,
 ) -> SocialAccount:
     """Crea y persiste una cuenta YouTube nueva."""
-    if not refresh_token:
-        refresh_token = access_token
     account = SocialAccount(
         user_id=uid,
         platform="youtube",
         platform_account_id=platform_account_id,
         platform_username=platform_username,
         access_token=cifrar_token(access_token),
-        refresh_token=cifrar_token(refresh_token),
+        refresh_token=cifrar_token(refresh_token) if refresh_token else None,
         token_expires_at=expires_at,
     )
     try:
@@ -270,7 +268,7 @@ def save_youtube_tokens(db: Session, user_id: str, tokens: dict[str, Any]) -> So
 
     access_token = require_access_token(tokens)
 
-    refresh_token = tokens.get("refresh_token")
+    refresh_token = (tokens.get("refresh_token") or "").strip() or None
     token_type = tokens.get("token_type", "Bearer")
     scope = tokens.get("scope", " ".join(YOUTUBE_SCOPES))
     expires_at = _expires_at_youtube(tokens.get("expires_in"))

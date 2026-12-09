@@ -402,11 +402,20 @@ class TestTrackA:
 
 
 class TestTrackB:
-    def test_ffmpeg_renderer_es_identidad_diferida(self) -> None:
+    def test_ffmpeg_renderer_delega_con_ruta_y_config(self, monkeypatch) -> None:
         from backend.track_b.rendering.ffmpeg import FFmpegRenderer
+        from backend.track_b.rendering import ffmpeg as track_renderer
 
         out = "storage/renders/salida.mp4"
+        llamada = {}
+
+        async def render(video_path, candidate, config, transcript, output_dir, output_path):
+            llamada.update(video=video_path, config=config, transcript=transcript, output=output_path)
+            return output_path
+
+        monkeypatch.setattr(track_renderer, "render_clip", render)
         assert asyncio.run(FFmpegRenderer().render("/v.mp4", _candidate(), _transcript(), RenderConfig(), out)) == out
+        assert llamada["video"] == "/v.mp4" and llamada["output"] == out
 
     def test_mock_publisher_publishers_y_schedule(self) -> None:
         from backend.track_b.publishing.scheduler import MockPublisher
@@ -424,11 +433,11 @@ class TestTrackB:
         transcripto = _transcript()
         contenido = words_to_ass(transcripto, style="karaoke_yellow")
         assert "[Script Info]" in contenido
-        assert "Dialogue" in contenido and "w3" in contenido
+        assert "Dialogue" in contenido and "W3" in contenido
 
         # estilo desconocido -> fallback silencioso al default
         fallback = words_to_ass(transcripto, style="estilo_inexistente")
-        assert "w0" in fallback
+        assert "W0" in fallback
 
         destino = tmp_path / "salida.ass"
         assert write_ass(transcripto, str(destino)) == str(destino)
@@ -602,6 +611,14 @@ class TestRenderer:
         assert "colorchannelmixer=aa=0.6" in graph
         assert "overlay=W-w-24:H-h-24" in graph
         assert "overlay=" not in graph_off
+
+    def test_render_filter_respects_resolution_y_fps(self, tmp_path) -> None:
+        from backend.services.video_editor import renderer
+
+        config = RenderConfig(resolution="720x1280", fps=25, enable_auto_crop=False)
+        graph = renderer._vf_final(renderer._vf_parts_de(None, config, tmp_path / "out.mp4"))
+        assert "scale=720:1280:force_original_aspect_ratio=decrease" in graph
+        assert "pad=720:1280" in graph and graph.endswith("fps=25")
 
     def test_render_fm_fm_fails_propagan_runtime(self) -> None:
         import subprocess as subprocess_real

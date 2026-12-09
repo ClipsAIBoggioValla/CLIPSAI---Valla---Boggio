@@ -24,7 +24,7 @@ from .routers import auth, billing, clips, export, jobs, metrics, publish, retri
 logger = logging.getLogger(__name__)
 install_redaction_filter()
 
-from .models import Clip, CreditTransaction, Job, SocialAccount, Usuario, Video  # noqa: F401 — registra modelos para create_all
+from .models import Clip, CreditTransaction, Job, Purchase, SocialAccount, Usuario, Video  # noqa: F401 — registra modelos para create_all
 
 _settings = get_settings()
 
@@ -95,6 +95,7 @@ def _agregar_columnas(conn: Any) -> None:
     _migrar_creditos(conn)
     _migrar_admins(conn)
     conn.execute(text("ALTER TABLE social_accounts ADD COLUMN IF NOT EXISTS account_name VARCHAR(255);"))
+    _migrar_purchases(conn)
 
 
 def _preparar_restricciones(conn: Any) -> None:
@@ -244,6 +245,16 @@ def _migrar_admins(conn: Any) -> None:
             conn.execute(text("ALTER TABLE usuarios ADD COLUMN is_admin BOOLEAN NOT NULL DEFAULT FALSE"))
         return
     conn.execute(text("ALTER TABLE usuarios ADD COLUMN IF NOT EXISTS is_admin BOOLEAN NOT NULL DEFAULT FALSE"))
+
+
+def _migrar_purchases(conn: Any) -> None:
+    """Crea la tabla purchases idempotentemente."""
+    from sqlalchemy import inspect, text
+
+    if conn.dialect.name == "sqlite":
+        Purchase.__table__.create(bind=conn, checkfirst=True)
+        return
+    Purchase.__table__.create(bind=conn, checkfirst=True)
 
 
 def _limpiar_storage_inicio() -> None:

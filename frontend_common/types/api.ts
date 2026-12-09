@@ -123,6 +123,7 @@ export interface ReRenderResponse {
 }
 
 export type CaptionStyle = 'karaoke_yellow' | 'neon_green' | 'minimal_white'
+export type CaptionAnimation = 'none' | 'word_pop' | 'karaoke'
 
 export type SfxMood = 'tension' | 'impact' | 'transition' | 'none'
 
@@ -130,12 +131,24 @@ export interface RetrimSubtitleCue {
   start: number
   end: number
   text: string
+  words?: RetrimSubtitleWord[] | null
+}
+
+export interface RetrimSubtitleWord {
+  start: number
+  end: number
+  text: string
 }
 
 export interface RetrimRenderConfig {
   caption_style?: CaptionStyle
+  caption_animation?: CaptionAnimation
   enable_auto_crop?: boolean
   watermark_path?: string | null
+  watermark_asset_id?: string | null
+  watermark_position?: WatermarkPosition
+  watermark_scale?: number
+  watermark_opacity?: number
   outro_path?: string | null
   resolution?: string
   fps?: number
@@ -177,9 +190,24 @@ export interface RetrimOptions {
   retrim_count: number
   retrim_limit: number
   caption_styles: CaptionStyle[]
+  caption_style_labels?: Partial<Record<CaptionStyle, string>>
   default_caption_style: CaptionStyle
+  caption_animations: CaptionAnimation[]
+  caption_animation_labels?: Partial<Record<CaptionAnimation, string>>
+  default_caption_animation: CaptionAnimation
   has_hook: boolean
-  watermark_path: string | null
+  watermark_asset_id: string | null
+  watermark_position: WatermarkPosition
+  watermark_scale: number
+  watermark_opacity: number
+  sfx_mood: SfxMood
+}
+
+export type WatermarkPosition = 'top_left' | 'top_right' | 'bottom_left' | 'bottom_right'
+
+export interface WatermarkAsset {
+  id: string
+  name: string
 }
 
 export type PublishPlatform = 'tiktok' | 'instagram' | 'youtube' | 'webhook'
@@ -307,6 +335,38 @@ export interface CreditsPage {
   page: number
   page_size: number
   total: number
+}
+
+export interface BillingPlan {
+  id: string
+  name: string
+  credits: number
+  price_cents: number
+  currency: string
+}
+
+export interface PurchaseRead {
+  id: string
+  provider: string
+  plan: string
+  credits: number
+  amount_cents: number
+  currency: string
+  status: string
+  external_id: string
+  created_at: string
+}
+
+export interface CheckoutResponse {
+  provider?: string
+  plan?: string
+  credits?: number
+  url?: string
+  checkout_url?: string
+  payment_url?: string
+  session_id?: string
+  id?: string
+  preference_id?: string
 }
 
 export type ClipSortBy = 'created_at_desc' | 'created_at_asc' | 'score_desc' | 'score_asc'

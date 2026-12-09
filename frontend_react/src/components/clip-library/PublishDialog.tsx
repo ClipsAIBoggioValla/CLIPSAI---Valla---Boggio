@@ -1,3 +1,4 @@
+import { useState } from 'react'
 import type { ClipListItem, PublishPlatform } from '@/types/api'
 import { getPlatformCaption } from './publishCopy'
 
@@ -32,6 +33,12 @@ export default function PublishDialog(props: PublishDialogProps) {
     clip, platform, setPlatform, caption, setCaption, webhookUrl, setWebhookUrl,
     publishing, onClose, onSubmit, ssePublishing, activePublishId,
   } = props
+  const [privacyLevel, setPrivacyLevel] = useState('')
+  const [allowComment, setAllowComment] = useState(false)
+  const [allowDuet, setAllowDuet] = useState(false)
+  const [allowStitch, setAllowStitch] = useState(false)
+  const [musicConfirmed, setMusicConfirmed] = useState(false)
+  const [commercial, setCommercial] = useState(false)
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm p-4" onClick={onClose}>
       <div className="card-spark w-full max-w-md p-6" onClick={(e) => e.stopPropagation()}>
@@ -53,6 +60,23 @@ export default function PublishDialog(props: PublishDialogProps) {
             <label className="form-label-custom mt-3">Dirección de publicación personalizada</label>
             <input value={webhookUrl} onChange={(e) => setWebhookUrl(e.target.value)} placeholder="https://…" className="form-control-custom" />
           </>
+        )}
+        {platform === 'tiktok' && (
+          <div className="mt-3 space-y-2">
+            <label className="form-label-custom">Privacidad (obligatorio)</label>
+            <select value={privacyLevel} onChange={(e) => setPrivacyLevel(e.target.value)} className="form-control-custom">
+              <option value="">Seleccioná una opción</option>
+              <option value="PUBLIC_TO_EVERYONE">Público</option>
+              <option value="MUTUAL_FOLLOW_FRIENDS">Amigos mutuos</option>
+              <option value="FOLLOWER_OF_CREATOR">Seguidores</option>
+              <option value="SELF_ONLY">Solo yo</option>
+            </select>
+            <label className="flex items-center gap-2 text-xs"><input type="checkbox" checked={allowComment} onChange={(e) => setAllowComment(e.target.checked)} /> Permitir comentarios</label>
+            <label className="flex items-center gap-2 text-xs"><input type="checkbox" checked={allowDuet} onChange={(e) => setAllowDuet(e.target.checked)} /> Permitir Duet</label>
+            <label className="flex items-center gap-2 text-xs"><input type="checkbox" checked={allowStitch} onChange={(e) => setAllowStitch(e.target.checked)} /> Permitir Stitch</label>
+            <label className="flex items-center gap-2 text-xs"><input type="checkbox" checked={musicConfirmed} onChange={(e) => setMusicConfirmed(e.target.checked)} /> Confirmo el uso de música (Music Usage Confirmation)</label>
+            <label className="flex items-center gap-2 text-xs"><input type="checkbox" checked={commercial} onChange={(e) => setCommercial(e.target.checked)} /> Contenido comercial / promocionado</label>
+          </div>
         )}
         <div className="flex gap-2 mt-5">
           <button type="button" onClick={onClose} className="flex-1 btn-custom btn-custom-light">Cancelar</button>

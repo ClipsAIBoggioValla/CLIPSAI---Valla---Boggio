@@ -199,6 +199,20 @@ class Settings(BaseSettings):
         validation_alias="FRONTEND_URL",
     )
 
+    # ---- Billing / pagos (Stripe + MercadoPago) ----
+    stripe_secret_key: str = Field(default="", validation_alias="STRIPE_SECRET_KEY")
+    stripe_publishable_key: str = Field(default="", validation_alias="STRIPE_PUBLISHABLE_KEY")
+    stripe_webhook_secret: str = Field(default="", validation_alias="STRIPE_WEBHOOK_SECRET")
+    mercadopago_access_token: str = Field(default="", validation_alias="MERCADOPAGO_ACCESS_TOKEN")
+    mercadopago_webhook_secret: str = Field(default="", validation_alias="MERCADOPAGO_WEBHOOK_SECRET")
+    billing_currency: str = Field(default="usd", validation_alias="BILLING_CURRENCY")
+    billing_frontend_url: str = Field(default="", validation_alias="BILLING_FRONTEND_URL")
+    billing_free_credits: int = Field(default=15, validation_alias="BILLING_FREE_CREDITS")
+    billing_creator_credits: int = Field(default=150, validation_alias="BILLING_CREATOR_CREDITS")
+    billing_pro_credits: int = Field(default=500, validation_alias="BILLING_PRO_CREDITS")
+    billing_creator_price_cents: int = Field(default=999, validation_alias="BILLING_CREATOR_PRICE_CENTS")
+    billing_pro_price_cents: int = Field(default=2999, validation_alias="BILLING_PRO_PRICE_CENTS")
+
     # ---- Claude / LLM (Anthropic) — selección semántica de clips y títulos ----
     anthropic_api_key: str = Field(default="", validation_alias="ANTHROPIC_API_KEY")
     anthropic_model: str = Field(default="claude-sonnet-5-5", validation_alias="ANTHROPIC_MODEL")

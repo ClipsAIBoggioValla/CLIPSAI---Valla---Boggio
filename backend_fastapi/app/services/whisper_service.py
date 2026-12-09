@@ -416,7 +416,35 @@ def _segmento_runpod_normalizado(segment) -> TranscriptionSegment | None:
     except (KeyError, TypeError, ValueError):
         return None
     if text and end > start:
-        return {"start": start, "end": end, "text": text, "words": []}
+        return {
+            "start": start,
+            "end": end,
+            "text": text,
+            "words": _palabras_runpod(segment.get("words"), start, end),
+        }
+    return None
+
+
+def _palabras_runpod(words: Any, start: float, end: float) -> list[dict[str, Any]]:
+    if not isinstance(words, list):
+        return []
+    return [
+        parsed
+        for word in words
+        if (parsed := _palabra_runpod(word, start, end)) is not None
+    ]
+
+
+def _palabra_runpod(word: Any, start: float, end: float) -> dict[str, Any] | None:
+    if not isinstance(word, dict):
+        return None
+    try:
+        word_start, word_end = float(word["start"]), float(word["end"])
+    except (KeyError, TypeError, ValueError):
+        return None
+    text = str(word.get("text") or word.get("word") or "").strip()
+    if text and start <= word_start < word_end <= end:
+        return {"start": word_start, "end": word_end, "text": text}
     return None
 
 

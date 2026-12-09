@@ -4,6 +4,7 @@ import asyncio
 import json
 import logging
 import os
+import tempfile
 import time
 import uuid
 from datetime import datetime, timedelta, timezone
@@ -17,6 +18,7 @@ from ..config import get_settings
 from ..database import SessionLocal
 from ..models import Clip
 from ..models.social_account import SocialAccount
+from .r2_service import BUCKET_NAME_ENV, get_r2_client, r2_object_key_from_url
 from .media_signing import signed_query
 from .token_crypto import cifrar_token, descifrar_token
 
@@ -136,7 +138,7 @@ def _cuenta_desde_fila_sql(row, uid_uuid) -> SocialAccount:
         platform_account_id=row["platform_account_id"],
         platform_username=row["platform_account_id"],
         access_token=row["access_token"],
-        refresh_token=row["refresh_token"] or row["access_token"],
+        refresh_token=row["refresh_token"],
     )
 
 
@@ -325,6 +327,11 @@ def _aplicar_refresh_tiktok(account: SocialAccount, resp: requests.Response, ref
 
 def _refresh_youtube(account: SocialAccount, refresh_token: str, db) -> bool:
     """Refresh del token de Google/YouTube. True si se renovó."""
+    if not refresh_token.strip():
+        raise HTTPException(
+            status_code=400,
+            detail="La cuenta de YouTube no tiene un refresh_token válido. Reconecta la cuenta desde Integraciones.",
+        )
     client_id = os.getenv("GOOGLE_CLIENT_ID", "").strip()
     client_secret = os.getenv("GOOGLE_CLIENT_SECRET", "").strip()
     if not client_id or not client_secret:
@@ -342,7 +349,15 @@ def _refresh_youtube(account: SocialAccount, refresh_token: str, db) -> bool:
     )
     logger.info("[YOUTUBE REFRESH] status=%s", resp.status_code)
     if resp.status_code != 200:
-        logger.warning("[YOUTUBE REFRESH FAILED] status=%s", resp.status_code)
+        error = _json_de_respuesta(resp).get("error")
+        known_errors = ("invalid_grant", "invalid_client", "unauthorized_client", "invalid_request", "unsupported_grant_type")
+        reason = error if isinstance(error, str) and error in known_errors else "unknown"
+        logger.warning("[YOUTUBE REFRESH FAILED] status=%s reason=%s", resp.status_code, reason)
+        if resp.status_code == 400:
+            raise HTTPException(
+                status_code=400,
+                detail="No se pudo renovar el token de YouTube. Reconecta la cuenta desde Integraciones.",
+            )
         return False
     return _aplicar_refresh_youtube(account, resp, db)
 
@@ -569,13 +584,32 @@ def _primer_candidato_existente(candidatos: list[str]) -> str | None:
     return None
 
 
-def _resolver_archivo_youtube(clip: Clip) -> str | None:
+def _descargar_archivo_r2_youtube(storage_path: str, temp_dir: str | None) -> str | None:
+    """Descarga a un archivo temporal un clip almacenado en R2."""
+    key = r2_object_key_from_url(storage_path, os.getenv("R2_PUBLIC_URL"))
+    if not key or not temp_dir:
+        return None
+    try:
+        response = get_r2_client().get_object(Bucket=BUCKET_NAME_ENV, Key=key)
+        suffix = os.path.splitext(key)[1] or ".mp4"
+        with tempfile.NamedTemporaryFile(dir=temp_dir, suffix=suffix, delete=False) as temp_file:
+            with response["Body"] as body:
+                temp_file.write(body.read())
+        return temp_file.name
+    except Exception as exc:
+        logger.exception("[publish] fallo descargando clip desde R2 para YouTube key=%s", key)
+        raise HTTPException(
+            status_code=502,
+            detail="No se pudo obtener el archivo del clip desde R2 para publicarlo en YouTube.",
+        ) from exc
+
+
+def _resolver_archivo_youtube(clip: Clip, temp_dir: str | None = None) -> str | None:
     """Ruta del MP4 físico para YouTube (storage_path directo o candidatos)."""
     file_path = (clip.storage_path or "").strip()
     if file_path and os.path.isfile(file_path):
         return file_path
-    # Try to locate via storage pattern or use dummy
-    return _primer_candidato_existente(_candidatos_archivo_youtube(clip))
+    return _descargar_archivo_r2_youtube(file_path, temp_dir)
 
 
 def _body_multipart_youtube(boundary: str, metadata: dict, video_file: str) -> bytes:
@@ -625,8 +659,12 @@ def _publicar_upload_youtube(account: SocialAccount, video_file: str, title: str
         return requests.post(url, headers=headers, data=body, timeout=60)
     except HTTPException:
         raise
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=f"Error leyendo archivo de video: {e}")
+    except Exception as exc:
+        logger.exception("[publish] fallo preparando o enviando video a YouTube")
+        raise HTTPException(
+            status_code=502,
+            detail="No se pudo enviar el video a YouTube. Revisa el log del servidor para el error real.",
+        ) from exc
 
 
 def _video_id_de_data(data: dict) -> Any:
@@ -686,16 +724,13 @@ def _validar_respuesta_youtube(resp: requests.Response) -> None:
 
 def _publish_youtube(account: SocialAccount, clip: Clip, caption: str | None) -> dict[str, Any]:
     title, description = _titulos_youtube(caption, clip)
-
-    video_file = _resolver_archivo_youtube(clip)
-    resp = _publicar_upload_youtube(account, video_file, title, description)
-
-    _validar_respuesta_youtube(resp)
-
-    data = _json_de_respuesta(resp)
-
-    post_id, permalink = _permalink_youtube(data)
-    return {"status": "published", "platform": "youtube", "post_id": post_id, "url": permalink}
+    with tempfile.TemporaryDirectory(prefix="clipsai-youtube-") as temp_dir:
+        video_file = _resolver_archivo_youtube(clip, temp_dir)
+        resp = _publicar_upload_youtube(account, video_file, title, description)
+        _validar_respuesta_youtube(resp)
+        data = _json_de_respuesta(resp)
+        post_id, permalink = _permalink_youtube(data)
+        return {"status": "published", "platform": "youtube", "post_id": post_id, "url": permalink}
 
 
 def _primer_ig_id_de_paginas(paginas: list, access_token: str) -> str:
@@ -1024,12 +1059,38 @@ def _candidatos_archivo_tiktok(clip: Clip) -> list[str]:
     return candidatos
 
 
-def _seleccionar_archivo_tiktok(clip: Clip) -> str | None:
-    """Primer candidato existente y no vacío para subir a TikTok."""
+def _copiar_body_r2_tiktok(body, temp_file) -> None:
+    """Copia en bloques el body de R2 al archivo temporal de TikTok."""
+    while chunk := body.read(8 * 1024 * 1024):
+        temp_file.write(chunk)
+
+
+def _descargar_archivo_r2_tiktok(storage_path: str, temp_dir: str | None) -> str | None:
+    """Descarga una URL R2 validada al directorio temporal de TikTok."""
+    key = r2_object_key_from_url(storage_path, os.getenv("R2_PUBLIC_URL"))
+    if not key or not temp_dir:
+        return None
+    try:
+        response = get_r2_client().get_object(Bucket=BUCKET_NAME_ENV, Key=key)
+        suffix = os.path.splitext(key)[1] or ".mp4"
+        with response["Body"] as body:
+            with tempfile.NamedTemporaryFile(dir=temp_dir, suffix=suffix, delete=False) as temp_file:
+                _copiar_body_r2_tiktok(body, temp_file)
+        return temp_file.name
+    except Exception as exc:
+        logger.exception("[publish] fallo descargando clip desde R2 para TikTok key=%s", key)
+        raise HTTPException(
+            status_code=502,
+            detail="No se pudo obtener el archivo del clip desde R2 para publicarlo en TikTok.",
+        ) from exc
+
+
+def _seleccionar_archivo_tiktok(clip: Clip, temp_dir: str | None = None) -> str | None:
+    """Usa primero un archivo local; si falta, intenta resolverlo desde R2."""
     for cand in _candidatos_archivo_tiktok(clip):
         if os.path.exists(cand) and os.path.getsize(cand) > 0:
             return cand
-    return None
+    return _descargar_archivo_r2_tiktok((clip.storage_path or "").strip(), temp_dir)
 
 
 def _leer_archivo_tiktok(file_path: str) -> int:
@@ -1059,6 +1120,13 @@ def _validar_upload_tiktok(resp: requests.Response) -> None:
         raise HTTPException(status_code=400, detail=f"TikTok API error {resp.status_code}: {detail}")
 
 
+def _chunk_size_tiktok(file_size: int) -> int:
+    """Tamaño base por chunk según los límites de FILE_UPLOAD de TikTok."""
+    if file_size <= 64_000_000:
+        return file_size
+    return min(50_000_000, file_size // 2)
+
+
 def _iniciar_upload_tiktok(account: SocialAccount, file_path: str, file_size: int, title: str) -> tuple[str | None, str, dict]:
     """Llama al init de FILE_UPLOAD de TikTok. Devuelve (upload_url, publish_id, data)."""
     # Auditoría: verifica API v2 de TikTok con FILE_UPLOAD
@@ -1070,6 +1138,7 @@ def _iniciar_upload_tiktok(account: SocialAccount, file_path: str, file_size: in
         "Authorization": f"Bearer {token}",
         "Content-Type": "application/json; charset=UTF-8",
     }
+    chunk_size = _chunk_size_tiktok(file_size)
     payload = {
         "post_info": {
             "title": title,
@@ -1081,8 +1150,8 @@ def _iniciar_upload_tiktok(account: SocialAccount, file_path: str, file_size: in
         "source_info": {
             "source": "FILE_UPLOAD",
             "video_size": file_size,
-            "chunk_size": file_size,
-            "total_chunk_count": 1
+            "chunk_size": chunk_size,
+            "total_chunk_count": file_size // chunk_size
         }
     }
 
@@ -1179,21 +1248,30 @@ def _extraer_ids_tiktok(data: dict) -> tuple[str, str, dict]:
 
 
 def _subir_archivo_tiktok(upload_url: str, file_path: str, file_size: int) -> None:
-    """Sube el archivo MP4 vía PUT binario. HTTPException si la subida falla."""
+    """Sube el archivo MP4 en chunks secuenciales. HTTPException si falla."""
     try:
         with open(file_path, "rb") as f:
-            file_bytes = f.read()
-        headers_put = {
-            "Content-Type": "video/mp4",
-            "Content-Range": f"bytes 0-{file_size - 1}/{file_size}",
-        }
-        logger.info("[TIKTOK UPLOAD] PUT Content-Range=%s size=%s", headers_put["Content-Range"], file_size)
-        resp_put = requests.put(upload_url, headers=headers_put, data=file_bytes, timeout=60)
-        logger.info("[TIKTOK UPLOAD] status=%s", resp_put.status_code)
-        if resp_put.status_code not in (200, 201, 204):
-            logger.error("[TIKTOK UPLOAD ERROR] status=%s", resp_put.status_code)
-            raise HTTPException(status_code=400, detail=f"TikTok upload error {resp_put.status_code}")
-        logger.info("[TIKTOK UPLOAD] Confirmación subida exitosa status={}".format(resp_put.status_code))
+            chunk_size = _chunk_size_tiktok(file_size)
+            total_chunk_count = file_size // chunk_size
+            for chunk_index in range(total_chunk_count):
+                first_byte = chunk_index * chunk_size
+                chunk_length = chunk_size if chunk_index < total_chunk_count - 1 else file_size - first_byte
+                file_bytes = f.read(chunk_length)
+                if len(file_bytes) != chunk_length:
+                    raise HTTPException(status_code=400, detail="El tamaño del archivo TikTok cambió durante la subida")
+                last_byte = first_byte + chunk_length - 1
+                headers_put = {
+                    "Content-Type": "video/mp4",
+                    "Content-Length": str(chunk_length),
+                    "Content-Range": f"bytes {first_byte}-{last_byte}/{file_size}",
+                }
+                logger.info("[TIKTOK UPLOAD] PUT Content-Range=%s size=%s", headers_put["Content-Range"], chunk_length)
+                resp_put = requests.put(upload_url, headers=headers_put, data=file_bytes, timeout=60)
+                expected_status = 201 if chunk_index == total_chunk_count - 1 else 206
+                logger.info("[TIKTOK UPLOAD] chunk=%s/%s status=%s", chunk_index + 1, total_chunk_count, resp_put.status_code)
+                if resp_put.status_code != expected_status:
+                    logger.error("[TIKTOK UPLOAD ERROR] status=%s expected=%s", resp_put.status_code, expected_status)
+                    raise HTTPException(status_code=400, detail=f"TikTok upload error {resp_put.status_code}")
     except HTTPException:
         raise
     except Exception as e:
@@ -1210,9 +1288,9 @@ def _auditar_cuenta_tiktok(account: SocialAccount) -> None:
         logger.error(f"[AUDITORIA BD] tiktok audit error {e}")
 
 
-def _file_path_tiktok(clip: Clip) -> str:
+def _file_path_tiktok(clip: Clip, temp_dir: str | None = None) -> str:
     """Archivo físico del clip para TikTok; HTTPException 404 si no existe."""
-    file_path = _seleccionar_archivo_tiktok(clip)
+    file_path = _seleccionar_archivo_tiktok(clip, temp_dir)
     # Modo 100% real: si no hay archivo físico, error 404 real
     if not file_path or not os.path.exists(file_path):
         raise HTTPException(status_code=404, detail=f"Archivo de clip no encontrado para TikTok: {clip.storage_path}. Debe existir .mp4 físico en storage antes de publicar.")
@@ -1233,17 +1311,34 @@ def _permalink_tiktok(account: SocialAccount, publish_id, inner) -> str:
     return permalink
 
 
+def _esperar_publicacion_tiktok(account: SocialAccount, publish_id: str) -> None:
+    from .tiktok_service import fetch_publish_status
+
+    token = descifrar_token(account.access_token)
+    for _ in range(30):
+        status = fetch_publish_status(token, publish_id)
+        if status == "PUBLISH_COMPLETE":
+            return
+        if status == "FAILED":
+            raise HTTPException(status_code=400, detail="TikTok publish failed")
+        time.sleep(5)
+
+
 def _publish_tiktok(account: SocialAccount, clip: Clip, caption: str | None) -> dict[str, Any]:
     # Auditoría de credenciales TikTok - logs explícitos
     _auditar_cuenta_tiktok(account)
+    title = _texto_o_fallback(caption, clip, "ClipsAI")[:150]
+    with tempfile.TemporaryDirectory(prefix="clipsai-tiktok-") as temp_dir:
+        return _publicar_tiktok_con_archivo(account, clip, title, temp_dir)
 
+
+def _publicar_tiktok_con_archivo(account: SocialAccount, clip: Clip, title: str, temp_dir: str) -> dict[str, Any]:
     # 1. Inicialización FILE_UPLOAD: leer archivo MP4 físico real (modo 100% real)
-    file_path = _file_path_tiktok(clip)
+    file_path = _file_path_tiktok(clip, temp_dir)
 
     file_size = _leer_archivo_tiktok(file_path)
     logger.info(f"[TIKTOK PUBLISH] Archivo local {file_path} video_size={file_size} bytes")
 
-    title = _texto_o_fallback(caption, clip, "ClipsAI")[:150]
     data = _iniciar_upload_tiktok(account, file_path, file_size, title)
 
     publish_id, upload_url, inner = _extraer_ids_tiktok(data)
@@ -1255,6 +1350,9 @@ def _publish_tiktok(account: SocialAccount, clip: Clip, caption: str | None) -> 
 
     # 2. Subida del archivo a upload_url via PUT binario
     _subir_archivo_tiktok(upload_url, file_path, file_size)
+
+    # 3. TikTok video/init es asíncrono: consultar status/fetch hasta PUBLISH_COMPLETE/FAILED
+    _esperar_publicacion_tiktok(account, publish_id)
 
     permalink = _permalink_tiktok(account, publish_id, inner)
 
@@ -1409,9 +1507,14 @@ def _manejar_error_refresh(db, account: SocialAccount, platform_norm: str, refre
         raise HTTPException(status_code=400, detail=f"TikTok refresh failed body={refresh_exc}")
     if platform_norm in ("youtube", "instagram"):
         _desconectar_cuenta_oauth(db, account, platform_norm)
+        detail = (
+            "No se pudo renovar el refresh_token de YouTube. Reconecta la cuenta desde Integraciones."
+            if platform_norm == "youtube"
+            else f"Token de {platform_norm} expirado. Reconecta la cuenta desde Integraciones."
+        )
         raise HTTPException(
             status_code=400,
-            detail=f"Token de {platform_norm} expirado. Reconecta la cuenta desde Integraciones.",
+            detail=detail,
         )
     raise Exception(str(refresh_exc))
 
@@ -1436,9 +1539,14 @@ def _fallo_tras_refresh(db, account: SocialAccount, platform_norm: str, pub_exc:
         raise HTTPException(status_code=400, detail=_TIKTOK_DESCONECTAR_MSG)
     if platform_norm in ("youtube", "instagram"):
         _desconectar_cuenta_oauth(db, account, platform_norm)
+        detail = (
+            "No se pudo renovar el refresh_token de YouTube; puede faltar o haber sido rechazado. Reconecta la cuenta desde Integraciones."
+            if platform_norm == "youtube"
+            else f"Token de {platform_norm} expirado. Reconecta la cuenta desde Integraciones."
+        )
         raise HTTPException(
             status_code=400,
-            detail=f"Token de {platform_norm} expirado. Reconecta la cuenta desde Integraciones.",
+            detail=detail,
         )
     raise pub_exc
 
@@ -1611,7 +1719,7 @@ def publish_clip_task(clip_id: uuid.UUID, platform: str, caption: str | None, we
         _marcar_fallido(db, clip_id, str(he.detail)[:2000])
         return {"status": "failed", "platform": platform, "error": str(he.detail), "code": he.status_code}
     except Exception as exc:
-        logger.error(f"[publish] error clip={clip_id} exc={exc}", exc_info=True)
+        logger.exception("[publish] error clip=%s platform=%s", clip_id, platform)
         _marcar_fallido(db, clip_id, str(exc)[:2000])
         return {"status": "failed", "platform": platform, "error": str(exc)}
     finally:

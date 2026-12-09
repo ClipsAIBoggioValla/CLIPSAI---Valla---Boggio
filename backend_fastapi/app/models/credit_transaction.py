@@ -16,7 +16,7 @@ class CreditTransaction(Base):
     __tablename__ = "credit_transactions"
     __table_args__ = (
         CheckConstraint("amount <> 0", name="chk_credit_transactions_amount"),
-        CheckConstraint("transaction_type IN ('free_trial', 'usage', 'refund')", name="chk_credit_transactions_type"),
+        CheckConstraint("transaction_type IN ('free_trial', 'usage', 'refund', 'purchase')", name="chk_credit_transactions_type"),
         {"extend_existing": True},
     )
 

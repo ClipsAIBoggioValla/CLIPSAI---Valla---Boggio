@@ -6,6 +6,15 @@ from typing import Any, Dict, List, Literal, Optional
 
 from pydantic import BaseModel, Field, field_validator, model_validator
 
+from .caption_catalog import (
+    CAPTION_ANIMATION_IDS,
+    CAPTION_STYLE_IDS,
+    DEFAULT_CAPTION_ANIMATION,
+    DEFAULT_CAPTION_STYLE,
+    canonical_caption_animation,
+    canonical_caption_style,
+)
+
 
 class WordToken(BaseModel):
     word: str = Field(..., min_length=1, description="Palabra original respetando mayúsculas y signos si aplica")
@@ -83,20 +92,25 @@ class ViralClipCandidate(BaseModel):
     model_config = {"extra": "forbid"}
 
 
-class CaptionStyle(str, Enum):
-    karaoke_yellow = "karaoke_yellow"
-    neon_green = "neon_green"
-    minimal_white = "minimal_white"
+CaptionStyle = Enum("CaptionStyle", {style_id: style_id for style_id in CAPTION_STYLE_IDS}, type=str)
 
 
 class RenderConfig(BaseModel):
     caption_style: str = Field(
-        default="karaoke_yellow",
-        description="'karaoke_yellow', 'neon_green', 'minimal_white'",
+        default=DEFAULT_CAPTION_STYLE,
+        description=f"Una de: {', '.join(CAPTION_STYLE_IDS)}",
+    )
+    caption_animation: str = Field(
+        default=DEFAULT_CAPTION_ANIMATION,
+        description=f"Una de: {', '.join(CAPTION_ANIMATION_IDS)}",
     )
     enable_auto_crop: bool = True
     watermark: bool = False
     watermark_path: Optional[str] = Field(default=None, description="Asset local permitido o URL HTTP(S) accesible por worker")
+    watermark_asset_id: Optional[str] = Field(default=None, description="Referencia opaca a un asset de marca del usuario")
+    watermark_position: Literal["top_left", "top_right", "bottom_left", "bottom_right"] = "bottom_right"
+    watermark_scale: float = Field(default=0.204, ge=0.05, le=0.5)
+    watermark_opacity: float = Field(default=0.6, ge=0.0, le=1.0)
     outro_path: Optional[str] = Field(default=None, description="Ruta absoluta o s3://")
     resolution: str = Field(default="1080x1920", pattern=r"^\d+x\d+$")
     fps: int = Field(default=30, ge=24, le=60)
@@ -108,16 +122,24 @@ class RenderConfig(BaseModel):
     @field_validator("caption_style")
     @classmethod
     def validate_style(cls, v: str) -> str:
-        allowed = {"karaoke_yellow", "neon_green", "minimal_white"}
-        if v not in allowed:
-            raise ValueError(f"caption_style debe ser uno de {allowed}")
-        return v
+        style = canonical_caption_style(v, fallback=None)
+        if style is None:
+            raise ValueError(f"caption_style debe ser uno de {CAPTION_STYLE_IDS}")
+        return style
+
+    @field_validator("caption_animation")
+    @classmethod
+    def validate_animation(cls, v: str) -> str:
+        animation = canonical_caption_animation(v, fallback=None)
+        if animation is None:
+            raise ValueError(f"caption_animation debe ser uno de {CAPTION_ANIMATION_IDS}")
+        return animation
 
     @model_validator(mode="before")
     @classmethod
     def enable_legacy_watermark_path(cls, values: Any) -> Any:
         """Activa la marca para payloads antiguos que solo enviaban watermark_path."""
-        if isinstance(values, dict) and "watermark" not in values and values.get("watermark_path"):
+        if isinstance(values, dict) and "watermark" not in values and (values.get("watermark_path") or values.get("watermark_asset_id")):
             return {**values, "watermark": True}
         return values
 

@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
-import { creditService } from '@/services/api'
-import { ApiError, type CreditsPage as CreditsData } from '@/types/api'
+import { billingService, creditService } from '@/services/api'
+import { ApiError, type BillingPlan, type CreditsPage as CreditsData, type PurchaseRead } from '@/types/api'
 import { formatCreditBalance } from '@/components/billing/billingDisplay'
 
 const PAGE_SIZE = 20
@@ -55,6 +55,10 @@ export default function BillingPage() {
   const [data, setData] = useState<CreditsData | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [loading, setLoading] = useState(true)
+  const [plans, setPlans] = useState<BillingPlan[]>([])
+  const [purchases, setPurchases] = useState<PurchaseRead[]>([])
+  const [checkoutLoading, setCheckoutLoading] = useState<string | null>(null)
+  const [message, setMessage] = useState<string | null>(null)
 
   useEffect(() => {
     let active = true
@@ -69,6 +73,26 @@ export default function BillingPage() {
     })
     return () => { active = false }
   }, [page])
+
+  useEffect(() => {
+    billingService.getPlans().then(setPlans).catch(() => setPlans([]))
+    billingService.getPurchases().then(setPurchases).catch(() => setPurchases([]))
+  }, [])
+
+  const startCheckout = async (provider: string, plan: string) => {
+    setCheckoutLoading(`${provider}:${plan}`)
+    setMessage(null)
+    try {
+      const result = await billingService.createCheckout(provider, plan)
+      const url = result.url || result.checkout_url || result.payment_url
+      if (url) window.location.href = url
+      else setMessage('No se recibió URL de pago.')
+    } catch (reason: unknown) {
+      setMessage(reason instanceof ApiError ? reason.detail : 'No se pudo iniciar el pago. Reintenta.')
+    } finally {
+      setCheckoutLoading(null)
+    }
+  }
 
   const totalPages = Math.max(1, Math.ceil((data?.total ?? 0) / PAGE_SIZE))
   return (
@@ -89,21 +113,40 @@ export default function BillingPage() {
           </section>
           <section className="card-spark">
             <h2 className="mb-2 text-lg font-bold">Planes</h2>
-            <p className="mb-4 text-sm text-[var(--text-secondary)]">Los planes de suscripción estarán disponibles próximamente. Tu saldo y uso actual de créditos no cambian.</p>
-            <div className="mb-5 rounded-xl border border-[var(--border-subtle)] p-4">
-              <h3 className="font-bold">Planes de ClipsAI</h3>
-              <span className="mt-3 inline-block rounded-full bg-white/5 px-3 py-1 text-xs text-[var(--text-secondary)]">Próximamente</span>
-            </div>
-            <h3 className="mb-3 text-lg font-bold">Métodos de pago</h3>
-            <div className="grid gap-3 sm:grid-cols-2">
-              {['Stripe', 'Mercado Pago'].map((provider) => (
-                <article key={provider} className="rounded-xl border border-[var(--border-subtle)] p-4">
-                  <h3 className="font-bold">{provider}</h3>
-                  <p className="mt-1 text-sm text-[var(--text-secondary)]">Método de pago próximamente</p>
-                  <span className="mt-3 inline-block rounded-full bg-white/5 px-3 py-1 text-xs text-[var(--text-secondary)]">No disponible todavía</span>
+            {message && <div role="alert" className="mb-4 alert-custom alert-custom-danger">{message}</div>}
+            <div className="grid gap-3 md:grid-cols-3">
+              {plans.map((plan) => (
+                <article key={plan.id} className="rounded-xl border border-[var(--border-subtle)] p-4">
+                  <h3 className="font-bold">{plan.name}</h3>
+                  <p className="mt-1 text-sm text-[var(--text-secondary)]">{plan.credits} minutos</p>
+                  <p className="mt-2 text-lg font-bold">{plan.price_cents === 0 ? 'Gratis' : `${(plan.price_cents / 100).toFixed(2)} ${plan.currency}`}</p>
+                  <div className="mt-3 flex flex-col gap-2">
+                    <button className="btn-custom btn-custom-primary" disabled={checkoutLoading !== null || plan.price_cents === 0} onClick={() => startCheckout('stripe', plan.id)}>
+                      {checkoutLoading === `stripe:${plan.id}` ? 'Redirigiendo…' : 'Pagar con Stripe'}
+                    </button>
+                    <button className="btn-custom btn-custom-secondary" disabled={checkoutLoading !== null || plan.price_cents === 0} onClick={() => startCheckout('mercadopago', plan.id)}>
+                      {checkoutLoading === `mercadopago:${plan.id}` ? 'Redirigiendo…' : 'Pagar con MercadoPago'}
+                    </button>
+                  </div>
                 </article>
               ))}
             </div>
+            {purchases.length > 0 && (
+              <div className="mt-6">
+                <h3 className="mb-3 text-lg font-bold">Compras</h3>
+                <table className="w-full text-left text-sm">
+                  <thead><tr><th className="py-2">Plan</th><th>Proveedor</th><th>Estado</th><th className="text-right">Minutos</th></tr></thead>
+                  <tbody>{purchases.map((purchase) => (
+                    <tr key={purchase.id} className="border-t border-[var(--border-subtle)]">
+                      <td className="py-3">{purchase.plan}</td>
+                      <td>{purchase.provider}</td>
+                      <td>{purchase.status}</td>
+                      <td className="text-right">+{purchase.credits}</td>
+                    </tr>
+                  ))}</tbody>
+                </table>
+              </div>
+            )}
           </section>
           <section className="card-spark overflow-x-auto">
             <h2 className="mb-4 text-lg font-bold">Historial</h2>

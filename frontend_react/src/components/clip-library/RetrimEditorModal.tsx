@@ -14,6 +14,8 @@ export default function RetrimEditorModal(props: RetrimEditorModalProps) {
   const editor = useRetrimEditor(clip)
   const options = editor.options
   const limitReached = options ? options.retrim_count >= options.retrim_limit : false
+  const previewWords = editor.subtitlesText.trim().split(/\s+/).filter(Boolean).slice(0, 4)
+  const previewText = previewWords.length ? previewWords : ['SUBTÍTULOS', 'DE', 'EJEMPLO']
 
   async function handleSubmit() {
     const response = await editor.submit()
@@ -67,18 +69,48 @@ export default function RetrimEditorModal(props: RetrimEditorModalProps) {
             </div>
 
             <RetrimStyleFields
+              captionStyles={editor.options?.caption_styles ?? []}
+              captionStyleLabels={editor.options?.caption_style_labels}
               captionStyle={editor.captionStyle}
-              watermarkPath={editor.watermarkPath}
+              captionAnimations={editor.options?.caption_animations ?? []}
+              captionAnimationLabels={editor.options?.caption_animation_labels}
+              captionAnimation={editor.captionAnimation}
+              watermarkAssets={editor.watermarkAssets}
+              watermarkAssetId={editor.watermarkAssetId}
+              watermarkPosition={editor.watermarkPosition}
+              watermarkScale={editor.watermarkScale}
+              watermarkOpacity={editor.watermarkOpacity}
               enableHook={editor.enableHook}
               sfxMood={editor.sfxMood}
               retrimCount={editor.options?.retrim_count ?? 0}
               retrimLimit={editor.options?.retrim_limit ?? 3}
-              disabled={editor.saving}
+              disabled={editor.saving || editor.uploadingWatermark}
               onChangeCaptionStyle={editor.setCaptionStyle}
-              onChangeWatermark={editor.setWatermarkPath}
+              onChangeCaptionAnimation={editor.setCaptionAnimation}
+              onChangeWatermarkAsset={editor.setWatermarkAssetId}
+              onChangeWatermarkPosition={editor.setWatermarkPosition}
+              onChangeWatermarkScale={editor.setWatermarkScale}
+              onChangeWatermarkOpacity={editor.setWatermarkOpacity}
+              onUploadWatermark={editor.uploadWatermark}
               onChangeHook={editor.setEnableHook}
               onChangeSfx={editor.setSfxMood}
             />
+
+            <div className="rounded-xl bg-black px-4 py-6 text-center" aria-label="Vista previa aproximada de subtítulos">
+              <p className="text-[10px] uppercase tracking-widest text-white/50">Vista previa aproximada</p>
+              <div className={`mt-3 text-xl font-black uppercase ${editor.captionStyle === 'neon_green' ? 'text-green-400' : editor.captionStyle === 'minimal_white' ? 'text-white' : 'text-yellow-300'}`}>
+                {previewText.map((word, index) => (
+                    <span
+                      key={`${word}-${index}`}
+                      className={editor.captionAnimation === 'word_pop' ? 'caption-preview-pop' : editor.captionAnimation === 'karaoke' ? 'caption-preview-karaoke' : ''}
+                      style={{ animationDelay: `${index * 0.18}s` }}
+                    >
+                      {word}{index < previewText.length - 1 ? ' ' : ''}
+                    </span>
+                  ))}
+              </div>
+              <p className="mt-2 text-[10px] text-white/50">La animación final depende de los tiempos disponibles.</p>
+            </div>
 
             {editor.error && (
               <div role="alert" className="alert-custom alert-custom-danger text-xs">{editor.error}</div>
@@ -92,12 +124,12 @@ export default function RetrimEditorModal(props: RetrimEditorModalProps) {
               <button
                 type="button"
                 onClick={handleSubmit}
-                disabled={editor.saving || limitReached}
+                disabled={editor.saving || editor.uploadingWatermark || limitReached}
                 className="flex-1 btn-custom btn-custom-primary font-bold disabled:opacity-50 flex items-center justify-center gap-2"
               >
                 {editor.saving ? (
                   <><span className="h-3 w-3 animate-spin rounded-full border border-[var(--bg-sidebar)]/30 border-t-[var(--bg-sidebar)]" /> Renderizando...</>
-                ) : 'Aplicar cambios'}
+                ) : editor.uploadingWatermark ? 'Subiendo marca...' : 'Aplicar cambios'}
               </button>
             </div>
           </div>
