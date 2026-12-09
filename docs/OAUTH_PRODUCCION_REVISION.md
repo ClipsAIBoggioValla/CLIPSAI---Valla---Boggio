@@ -60,10 +60,10 @@ en la sección 5. No mostrar secretos ni tokens.
   públicas de eliminación, salvo que el dashboard solicite un endpoint callback distinto.
 - [ ] Registrar el redirect URI exacto
   `https://api.clipsai.xyz/auth/social/instagram/callback` y comprobarlo contra `INSTAGRAM_REDIRECT_URI`.
-- [ ] Solicitar revisión/Advanced Access para `instagram_content_publish` y los permisos adicionales que
-  realmente usa la integración (`instagram_basic`, `pages_show_list`, `pages_read_engagement` y
-  `business_management`). Para cada permiso, aportar justificación, caso de uso y grabación funcional; quitar
-  permisos no necesarios si el flujo aprobado lo permite.
+- [ ] Solicitar revisión/Advanced Access para los permisos que realmente usa la integración:
+  `instagram_basic`, `instagram_content_publish` y `pages_show_list` (Facebook Login for Business). Para cada
+  permiso, aportar justificación, caso de uso y grabación funcional; no solicitar permisos que el flujo no
+  necesite.
 - [ ] Completar verificaciones de negocio/portafolio que el panel exija. Después de las aprobaciones, cambiar
   la app a **Live** y validar que el login y publicación funcionan con un usuario que no sea rol/tester de la
   app.
@@ -151,7 +151,7 @@ Nombre sugerido: `clipsai-oauth-youtube-review.mp4`, `clipsai-oauth-instagram-re
 | Proveedor | Variables de backend | Scope de publicación |
 | --- | --- | --- |
 | Google / YouTube | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `GOOGLE_REDIRECT_URI` | `youtube.upload` (el servicio también pide `youtube.readonly`) |
-| Meta / Instagram | `INSTAGRAM_CLIENT_ID`, `INSTAGRAM_CLIENT_SECRET`, `INSTAGRAM_REDIRECT_URI` | `instagram_content_publish` (el servicio pide scopes de cuenta/página adicionales) |
+| Meta / Instagram | `INSTAGRAM_CLIENT_ID`, `INSTAGRAM_CLIENT_SECRET`, `INSTAGRAM_REDIRECT_URI` | `instagram_content_publish` (el servicio también pide `instagram_basic` y `pages_show_list`) |
 | TikTok | `TIKTOK_CLIENT_KEY`, `TIKTOK_CLIENT_SECRET`, `TIKTOK_REDIRECT_URI`, `TIKTOK_SCOPES` | `video.publish` (también `video.upload` y `user.info.basic`) |
 
 Comprobaciones tras despliegue:

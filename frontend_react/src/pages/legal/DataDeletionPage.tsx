@@ -43,7 +43,23 @@ export default function DataDeletionPage() {
       </section>
 
       <section className="legal-section">
-        <h2 className="legal-section-title">3. Plazo de eliminación</h2>
+        <h2 className="legal-section-title">3. Datos de Google/YouTube</h2>
+        <p>
+          Al desconectar YouTube desde ClipsAI o al eliminar tu cuenta, borramos el ID y el título del canal, los
+          tokens OAuth de acceso y refresh y cualquier credencial local asociada a la integración. No conservamos
+          copias activas de esos datos; las copias de seguridad, si existen, se eliminan dentro del plazo
+          indicado en esta página.
+        </p>
+        <p>
+          También podés revocar el acceso directamente desde tu Cuenta de Google, en{' '}
+          <strong>Seguridad → Aplicaciones de terceros con acceso a tu cuenta</strong>. La revocación impide
+          nuevas operaciones de ClipsAI, pero no elimina los videos que ya se hayan publicado en YouTube; para
+          retirarlos, usá YouTube Studio o los controles del canal.
+        </p>
+      </section>
+
+      <section className="legal-section">
+        <h2 className="legal-section-title">4. Plazo de eliminación</h2>
         <p>
           Procesamos las solicitudes en un máximo de <strong>30 días</strong> hábiles. Recibirás una
           confirmación por correo electrónico cuando se complete. La eliminación en ClipsAI no borra videos o
@@ -53,7 +69,7 @@ export default function DataDeletionPage() {
       </section>
 
       <section className="legal-section">
-        <h2 className="legal-section-title">4. Datos que podemos conservar</h2>
+        <h2 className="legal-section-title">5. Datos que podemos conservar</h2>
         <p>
           Algunos datos pueden conservarse de forma anonimizada para cumplir obligaciones legales o resolver
           disputas. Estos datos no te identifican personalmente y no se usan para ningún otro fin.
@@ -61,7 +77,7 @@ export default function DataDeletionPage() {
       </section>
 
       <section className="legal-section">
-        <h2 className="legal-section-title">5. Revocación de acceso OAuth</h2>
+        <h2 className="legal-section-title">6. Revocación de acceso OAuth</h2>
         <p>
           Si solo querés revocar el acceso de ClipsAI a tus redes sociales sin eliminar tu cuenta, desconectá
           cada integración desde la aplicación o revocá ClipsAI desde la configuración de aplicaciones
@@ -71,14 +87,14 @@ export default function DataDeletionPage() {
       </section>
 
       <section className="legal-section">
-        <h2 className="legal-section-title">6. Contacto</h2>
+        <h2 className="legal-section-title">7. Contacto</h2>
         <p>
           Si tenés preguntas sobre la eliminación de datos, escribinos a{' '}
           <a href="mailto:privacidad@clipsai.xyz">privacidad@clipsai.xyz</a>.
         </p>
       </section>
 
-      <p className="legal-updated">Última actualización: noviembre de 2026</p>
+      <p className="legal-updated">Última actualización: diciembre de 2026</p>
     </LegalLayout>
   )
 }
