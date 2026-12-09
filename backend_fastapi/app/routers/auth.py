@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 import uuid
 
 from fastapi import APIRouter, HTTPException, Request, Response, status
@@ -22,6 +23,13 @@ from ..core.session import clear_session_cookie, set_session_cookie
 
 router = APIRouter(prefix="/auth", tags=["auth"])
 _auth_limiter = RateLimiter(max_requests=5, window_seconds=60)
+logger = logging.getLogger(__name__)
+
+
+def _es_email_duplicado(exc: IntegrityError) -> bool:
+    """True solo si el IntegrityError es por el índice único del email."""
+    detalle = f"{getattr(exc, 'orig', '')} {exc}".lower()
+    return "email" in detalle and ("unique" in detalle or "duplicate" in detalle)
 
 
 # --- Helpers ---------------------------------------------------------------
@@ -83,11 +91,17 @@ def registro(payload: UsuarioCreate, db: DbSession, request: Request) -> Usuario
     try:
         db.commit()
     except IntegrityError as exc:
-        # Race condition: otro request registro el mismo email entre el SELECT y el COMMIT.
         db.rollback()
+        if _es_email_duplicado(exc):
+            # Race condition: otro request registró el mismo email entre el SELECT y el COMMIT.
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="El email ya esta registrado",
+            ) from exc
+        logger.exception("Error de integridad creando usuario")
         raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT,
-            detail="El email ya esta registrado",
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="No se pudo crear la cuenta. Revisa el log del servidor.",
         ) from exc
 
     db.refresh(usuario)

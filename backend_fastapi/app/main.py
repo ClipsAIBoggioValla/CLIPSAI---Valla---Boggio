@@ -233,6 +233,14 @@ def _migrar_creditos(conn: Any) -> None:
     _marcar_cuentas_exentas()
     if conn.dialect.name == "postgresql":
         CreditTransaction.__table__.create(bind=conn, checkfirst=True)
+        # El trial no tiene job y el tipo `purchase` se agregó después del DDL original.
+        # Sin esto, un CHECK viejo rechaza el registro y el endpoint lo reporta como email duplicado.
+        conn.execute(text("ALTER TABLE credit_transactions ALTER COLUMN job_id DROP NOT NULL"))
+        conn.execute(text("ALTER TABLE credit_transactions DROP CONSTRAINT IF EXISTS chk_credit_transactions_type"))
+        conn.execute(text(
+            "ALTER TABLE credit_transactions ADD CONSTRAINT chk_credit_transactions_type "
+            "CHECK (transaction_type IN ('free_trial', 'usage', 'refund', 'purchase')) NOT VALID"
+        ))
 
 
 def _migrar_admins(conn: Any) -> None:
