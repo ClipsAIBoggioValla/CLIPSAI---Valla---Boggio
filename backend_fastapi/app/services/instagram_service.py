@@ -23,9 +23,11 @@ INSTAGRAM_SCOPES = [
     "pages_show_list",
 ]
 
-META_AUTH_URL = "https://www.facebook.com/v18.0/dialog/oauth"
-META_TOKEN_URL = "https://graph.facebook.com/v18.0/oauth/access_token"
-META_LONG_LIVED_URL = "https://graph.facebook.com/oauth/access_token"
+from .meta_graph import META_OAUTH_DIALOG_URL, graph_url
+
+META_AUTH_URL = META_OAUTH_DIALOG_URL
+META_TOKEN_URL = graph_url("oauth/access_token")
+META_LONG_LIVED_URL = graph_url("oauth/access_token")
 
 DEFAULT_REDIRECT_URI = "https://api.clipsai.xyz/auth/social/instagram/callback"
 from .social_common import (
@@ -80,7 +82,7 @@ def get_instagram_auth_url(user_id: str) -> str:
         "state": state or "",
         "auth_type": "rerequest",
     }
-    return f"https://www.facebook.com/v18.0/dialog/oauth?{urllib.parse.urlencode(params)}"
+    return f"{META_AUTH_URL}?{urllib.parse.urlencode(params)}"
 
 
 def exchange_code_for_short_lived_token(code: str) -> dict[str, Any]:
@@ -141,7 +143,7 @@ def _nombre_de_respuesta_me(res) -> str | None:
 def _nombre_desde_me(access_token: str) -> str | None:
     """Capa 1: GET /me → name. None si no hay nombre."""
     try:
-        url = f"https://graph.facebook.com/v18.0/me?fields=id,name&access_token={access_token}"
+        url = f"{graph_url('me')}?fields=id,name&access_token={access_token}"
         logger.info("[META API CALL] Requesting %s", url.replace(access_token, "HIDDEN_TOKEN"))
         res = requests.get(url, timeout=10)
         logger.info("[META /me] status=%s", res.status_code)
@@ -176,7 +178,7 @@ def _username_de_respuesta_ig(r2, display_name: str | None) -> tuple[str | None,
 
 def _username_del_detalle_ig(ig_id, access_token: str, display_name: str | None) -> tuple[str | None, str | None]:
     """(username, display_name) consultando /{ig_id} de la página IG."""
-    r2_url = f"https://graph.facebook.com/v18.0/{ig_id}?fields=id,username,name&access_token={access_token}"
+    r2_url = f"{graph_url(str(ig_id))}?fields=id,username,name&access_token={access_token}"
     logger.info("[META API CALL] Requesting %s", r2_url.replace(access_token, "HIDDEN_TOKEN"))
     r2 = requests.get(r2_url, timeout=10)
     logger.info("[META /me] status=%s", r2.status_code)
@@ -217,7 +219,7 @@ def _username_de_paginas(data: dict, access_token: str, display_name: str | None
 def _username_desde_accounts(access_token: str, display_name: str | None) -> tuple[str | None, str | None]:
     """Capa 2: GET /me/accounts → instagram_business_account de cada página."""
     try:
-        acc_url = f"https://graph.facebook.com/v18.0/me/accounts?fields=id,name,access_token,instagram_business_account{{id,username,name}}&access_token={access_token}"
+        acc_url = f"{graph_url('me/accounts')}?fields=id,name,access_token,instagram_business_account{{id,username,name}}&access_token={access_token}"
         logger.info("[META API CALL] Requesting %s", acc_url.replace(access_token, "HIDDEN_TOKEN"))
         res_acc = requests.get(acc_url, timeout=10)
         logger.info("[META /me/accounts] status=%s", res_acc.status_code)
@@ -314,7 +316,7 @@ def _credenciales_debug_validas() -> tuple[str, str] | None:
 
 def _pedir_debug_token(access_token: str, app_token: str):
     """Respuesta de debug_token de Meta (con log de status)."""
-    dbg_url = f"https://graph.facebook.com/debug_token?input_token={access_token}&access_token={app_token}"
+    dbg_url = f"{graph_url('debug_token')}?input_token={access_token}&access_token={app_token}"
     dbg_resp = requests.get(dbg_url, timeout=10)
     logger.info("[IG DEBUG] debug_token status=%s", dbg_resp.status_code)
     return dbg_resp

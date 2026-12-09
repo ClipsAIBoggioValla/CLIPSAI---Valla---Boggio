@@ -20,6 +20,7 @@ from ..models import Clip
 from ..models.social_account import SocialAccount
 from .r2_service import BUCKET_NAME_ENV, get_r2_client, r2_object_key_from_url
 from .media_signing import signed_query
+from .meta_graph import graph_url
 from .token_crypto import cifrar_token, descifrar_token
 
 
@@ -417,7 +418,7 @@ def _refresh_instagram(account: SocialAccount, refresh_token: str, db) -> bool:
         return False
     # Meta long-lived token refresh via fb_exchange_token
     resp = requests.get(
-        "https://graph.facebook.com/v18.0/oauth/access_token",
+        graph_url("oauth/access_token"),
         params={
             "grant_type": "fb_exchange_token",
             "client_id": client_id,
@@ -748,7 +749,7 @@ def _ig_desde_me_accounts(access_token: str) -> str:
     """CAPA 1: búsqueda estándar del IG id vía /me/accounts. Vacío si no aparece."""
     logger_ig = logging.getLogger("uvicorn")
     try:
-        url_acc = f"https://graph.facebook.com/v20.0/me/accounts?fields=instagram_business_account,name&access_token={access_token}"
+        url_acc = f"{graph_url('me/accounts')}?fields=instagram_business_account,name&access_token={access_token}"
         res_acc = requests.get(url_acc, timeout=10).json()
         logger_ig.info(f"[CAPA 1 - me/accounts] Response: {res_acc}")
 
@@ -773,14 +774,14 @@ def _url_debug_token(access_token: str) -> str:
     app_id, app_secret = _app_creds_meta_debug()
     if not app_id or not app_secret:
         return ""
-    return f"https://graph.facebook.com/v20.0/debug_token?input_token={access_token}&access_token={app_id}|{app_secret}"
+    return f"{graph_url('debug_token')}?input_token={access_token}&access_token={app_id}|{app_secret}"
 
 
 def _ig_desde_targets_granulares(scope: dict, access_token: str) -> str:
     """Busca el IG id en los target_ids del scope pages_show_list."""
     logger_ig = logging.getLogger("uvicorn")
     for target_id in scope.get("target_ids", []):
-        page_url = f"https://graph.facebook.com/v20.0/{target_id}?fields=instagram_business_account,name&access_token={access_token}"
+        page_url = f"{graph_url(str(target_id))}?fields=instagram_business_account,name&access_token={access_token}"
         page_res = requests.get(page_url, timeout=10).json()
         logger_ig.info(f"[CAPA 2 - Target Page {target_id}] Response: {page_res}")
         ig_acc = page_res.get("instagram_business_account", {})
@@ -887,8 +888,8 @@ def _prevalidar_url_publica(public_mp4_url: str) -> None:
 
 
 def _crear_container_ig(access_token: str, ig_user_id: str, public_mp4_url: str, caption_text: str) -> str:
-    """Paso 1 (Crear Container): POST https://graph.facebook.com/v18.0/{ig_user_id}/media."""
-    url1 = f"https://graph.facebook.com/v18.0/{ig_user_id}/media"
+    """Paso 1 (Crear Container): POST /{ig_user_id}/media en la Graph API actual."""
+    url1 = graph_url(f"{ig_user_id}/media")
     params1 = {
         "media_type": "REELS",
         "video_url": public_mp4_url,
@@ -912,7 +913,7 @@ def _crear_container_ig(access_token: str, ig_user_id: str, public_mp4_url: str,
 def _detalle_error_container_ig(access_token: str, creation_id: str) -> None:
     """Captura detallada de errores de Meta: pide ÚNICAMENTE status_code,status (sin error_message para evitar OAuthException #100)."""
     try:
-        err_url = f"https://graph.facebook.com/v20.0/{creation_id}?fields=status_code,status&access_token={access_token}"
+        err_url = f"{graph_url(str(creation_id))}?fields=status_code,status&access_token={access_token}"
         err_resp = requests.get(err_url, timeout=10)
         try:
             err_data = err_resp.json()
@@ -950,7 +951,7 @@ def _estado_json_container(st_resp, access_token: str, creation_id: str, attempt
 def _consultar_estado_container(access_token: str, creation_id: str, attempt: int) -> str | None:
     """Consulta el estado del container. Devuelve 'FINISHED' | 'ERROR' | None si sigue esperando."""
     st_resp = requests.get(
-        f"https://graph.facebook.com/v20.0/{creation_id}",
+        graph_url(str(creation_id)),
         params={"fields": "status_code,status", "access_token": access_token},
         timeout=10,
     )
@@ -994,7 +995,7 @@ def _esperar_entre_intentos(attempt: int) -> None:
 def _esperar_container_ig(access_token: str, creation_id: str) -> None:
     """Polling/espera del estado del contenedor - NO llamar inmediatamente a media_publish.
 
-    Consulta GET https://graph.facebook.com/v20.0/{container_id}?fields=status_code,status&access_token={token}
+    Consulta GET /{container_id}?fields=status_code,status&access_token={token} en la Graph API actual
     Reglas: 5s x 60 intentos (300s/5min), FINISHED -> break y publica, IN_PROGRESS -> espera, ERROR/timeout -> excepción.
     """
     for attempt in range(60):
@@ -1015,8 +1016,8 @@ def _permalink_container_ig(data2: dict, post_id) -> str:
 
 
 def _publicar_container_ig(access_token: str, ig_user_id: str, creation_id: str) -> dict[str, Any]:
-    """Paso 2 (Publicar Container): POST https://graph.facebook.com/v18.0/{ig_user_id}/media_publish."""
-    url2 = f"https://graph.facebook.com/v18.0/{ig_user_id}/media_publish"
+    """Paso 2 (Publicar Container): POST /{ig_user_id}/media_publish en la Graph API actual."""
+    url2 = graph_url(f"{ig_user_id}/media_publish")
     params2 = {"creation_id": creation_id, "access_token": access_token}
     resp2 = requests.post(url2, data=params2, timeout=30)
     if resp2.status_code == 401:

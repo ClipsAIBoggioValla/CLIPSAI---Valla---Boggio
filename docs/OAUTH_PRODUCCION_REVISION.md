@@ -55,6 +55,8 @@ en la sección 5. No mostrar secretos ni tokens.
 
 - [ ] Configurar la app de producción con el producto de Instagram/API de publicación compatible con la
   cuenta; revisar que la cuenta de Instagram y la Página asociada cumplen los requisitos vigentes de Meta.
+- [ ] Mantener `META_GRAPH_VERSION` en una versión vigente (por defecto `v27.0`). Las versiones v18/v20
+  usadas antes ya no aceptan operaciones de publicación; el valor se puede sobreescribir por entorno.
 - [ ] En la configuración básica, completar nombre, icono, correo de contacto, dominio de la app y URLs HTTPS
   de privacidad y eliminación de datos. Usar `https://clipsai.xyz/eliminacion-de-datos` como instrucciones
   públicas de eliminación, salvo que el dashboard solicite un endpoint callback distinto.
