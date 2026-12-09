@@ -44,7 +44,8 @@ de menús pueden variar; confirmar el flujo vigente en la consola antes de envia
   consola para el scope de carga. Adjuntar explicación de uso mínimo, enlaces legales públicos y grabación.
 - [ ] Antes de aprobar, usar modo de prueba solo con usuarios de prueba explícitos; para producción, comprobar
   que el estado/publicación de la app y el scope requerido estén aprobados y que no aparezca el aviso de app no
-  verificada.
+  verificada. Si la app queda en producción durante la revisión, definir `YOUTUBE_OAUTH_ALLOWED_EMAILS` con el
+  email de la cuenta de prueba para no exponer los scopes sin verificar a todos los usuarios.
 - [ ] Cargar el Client ID/Secret solo en el gestor de secretos del backend. Probar callback y publicación con
   un canal de prueba autorizado y confirmar resultado/error de API.
 
@@ -113,12 +114,14 @@ resultado de publicación.
 ### Grabación Google / YouTube
 
 1. En Integraciones, iniciar la conexión YouTube y mostrar el selector/autorización de Google.
-2. Mostrar el nombre de ClipsAI y los permisos visibles para consultar el canal y subir videos; aceptar con la
-   cuenta de prueba autorizada. Nunca grabar el formulario de contraseña.
-3. Volver a ClipsAI y mostrar el canal conectado. Seleccionar el clip propio, completar título y opciones de
-   publicación disponibles, y pulsar **Publicar en YouTube**.
-4. Mostrar el estado de carga/resultado y, si la cuenta de prueba lo permite, el video en YouTube Studio o en el
-   destino con su visibilidad claramente identificada. Finalizar mostrando cómo desconectar YouTube.
+2. Mostrar el nombre de ClipsAI y expandir **“Show all services” / “Ver todos los servicios”** para que se vean
+   `youtube.readonly` y `youtube.upload`; aceptar con la cuenta de prueba autorizada. Nunca grabar el formulario
+   de contraseña.
+3. Volver a ClipsAI y mostrar el canal conectado (demuestra `youtube.readonly`). Seleccionar el clip propio,
+   completar título y opciones de publicación disponibles, y pulsar **Publicar en YouTube**.
+4. Mostrar el estado de carga/resultado y el video subido en YouTube Studio o en el canal, con su título y
+   visibilidad (demuestra el impacto en la cuenta de origen y `youtube.upload`). Finalizar mostrando cómo
+   desconectar YouTube.
 
 ### Grabación Meta / Instagram
 

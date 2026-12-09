@@ -4,7 +4,7 @@ import logging
 import os
 import urllib.parse
 
-from fastapi import APIRouter, Depends, Query, Request
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import RedirectResponse
 from sqlalchemy import func
 
@@ -232,8 +232,25 @@ def disconnect_social(
     return {"message": f"Cuenta de {platform_norm} desconectada exitosamente"}
 
 
+def _emails_permitidos_youtube() -> set[str]:
+    """Emails habilitados para conectar YouTube durante la verificación de Google."""
+    raw = os.getenv("YOUTUBE_OAUTH_ALLOWED_EMAILS", "")
+    return {email.strip().lower() for email in raw.split(",") if email.strip()}
+
+
+def _puede_conectar_youtube(email: str) -> bool:
+    """True si no hay restricción o el email está en la allowlist de prueba."""
+    permitidos = _emails_permitidos_youtube()
+    return not permitidos or email.strip().lower() in permitidos
+
+
 @router.get("/youtube/connect", summary="Obtener URL de autorización OAuth2 de YouTube")
 def youtube_connect(current_user: CurrentUser):
+    if not _puede_conectar_youtube(current_user.email):
+        raise HTTPException(
+            status_code=403,
+            detail="La conexión de YouTube está limitada a usuarios de prueba hasta completar la verificación de Google.",
+        )
     auth_url = yt_get_youtube_auth_url(str(current_user.id))
     return {"auth_url": auth_url}
 
