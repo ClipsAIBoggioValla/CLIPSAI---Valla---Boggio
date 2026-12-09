@@ -35,13 +35,13 @@ export default function PrivacyPage() {
           reproducción ni a ningún otro dato de tu cuenta de Google.
         </p>
         <p>
-          El tratamiento que Google hace de esos datos se rige por la{' '}
-          <a href="https://policies.google.com/privacy" target="_blank" rel="noopener noreferrer">
-            Política de Privacidad de Google
-          </a>{' '}
-          y los{' '}
+          ClipsAI utiliza YouTube API Services. Al usar la integración de YouTube, aceptás los{' '}
           <a href="https://www.youtube.com/t/terms" target="_blank" rel="noopener noreferrer">
             Términos de Servicio de YouTube
+          </a>{' '}
+          y la{' '}
+          <a href="https://policies.google.com/privacy" target="_blank" rel="noopener noreferrer">
+            Política de Privacidad de Google
           </a>
           .
         </p>
