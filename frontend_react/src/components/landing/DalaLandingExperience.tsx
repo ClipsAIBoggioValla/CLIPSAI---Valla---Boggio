@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import DalaParticleField from './DalaParticleField'
 
 const CLIP_EXAMPLES = [
@@ -93,43 +93,23 @@ function ClipShowcase() {
 export default function DalaLandingExperience() {
   const rootRef = useRef<HTMLDivElement>(null)
   const [menuOpen, setMenuOpen] = useState(false)
-  const [styleReady, setStyleReady] = useState(false)
 
-  useLayoutEffect(() => {
-    const stylesheet = document.createElement('link')
-    stylesheet.rel = 'stylesheet'
-    stylesheet.href = '/dala/css/style.css'
-    stylesheet.dataset.dalaStyles = 'true'
-    let disposed = false
-    const initializeLayout = () => {
-      if (disposed) return
-      updateViewportUnit()
-      setStyleReady(true)
-      window.dispatchEvent(new Event('resize'))
-    }
-    stylesheet.onload = initializeLayout
-    stylesheet.onerror = initializeLayout
-    document.head.append(stylesheet)
+  useEffect(() => {
     updateViewportUnit()
+    const root = rootRef.current
+    const stopReveal = root ? addRevealObserver(root) : () => {}
     const resize = () => updateViewportUnit()
     window.addEventListener('resize', resize)
     return () => {
-      disposed = true
       window.removeEventListener('resize', resize)
-      stylesheet.remove()
+      stopReveal()
     }
   }, [])
-
-  useEffect(() => {
-    const root = rootRef.current
-    if (!styleReady || !root) return
-    return addRevealObserver(root)
-  }, [styleReady])
 
   const navClass = menuOpen ? 'nav js-nav is-open' : 'nav js-nav'
 
   return (
-    <div ref={rootRef} className={styleReady ? 'dala-experience is-style-ready' : 'dala-experience'}>
+    <div ref={rootRef} className="dala-experience is-style-ready">
       <DalaParticleField />
       <a className="dala-skip-link" href="#main-content">Saltar al contenido</a>
       <button
@@ -178,13 +158,6 @@ export default function DalaLandingExperience() {
           <h2 id="landing-title" className="landing__title t-56 t-80@xs t-104@sm t-150@md t-lh-0.9 -t-ls-0.03 t-400 mb-1.5 t-lh-1.1 mb-1 js-dala-reveal">
             <span className="d-block">Un video</span><span className="d-block">muchos</span><span className="d-block">clips.</span>
           </h2>
-          <div className="mobile-blur mt-0 mb-auto js-dala-reveal">
-            <div className="landing__body">
-              <div className="t-16 t-lh-1.2 t-ls-0.05 t-600 t-uppercase mb-1 t-yellow">DEJÁ QUE CLIPSAI ENCUENTRE EL GANCHO.</div>
-              <p className="t-24 t-lh-1.5 -t-ls-0.02 t-200">Convertí tus videos largos en clips verticales con subtítulos, listos para compartir. Ahorrá tiempo de edición y mantené tu estilo en cada publicación.</p>
-              <div className="overflow-hidden"><div className="d-flex"><a className="btn t-16 t-14@xs t-16@sm t-ls-0.025 t-600 t-uppercase" href="/auth"><span className="btn__text pointer-events-none">Probar gratis</span><span className="btn__hover pointer-events-none" aria-hidden="true" /></a></div></div>
-            </div>
-          </div>
         </section>
 
         <section className="section js-section js-team-section mb-1" id="clips" section-name="clips" data-particle-side="0" aria-labelledby="clips-title">
@@ -226,8 +199,8 @@ export default function DalaLandingExperience() {
             <div className="footer__copyright"><span className="footer__copyright__item">© ClipsAI</span><span className="footer__copyright__item">Tus mejores momentos, listos para compartir.</span></div>
             <ul className="footer__nav">
               <li className="footer__nav__item"><a className="footer__nav__link t-16 t-lh-1.2 t-14@xs t-600 t-uppercase" href="#manifesto">Cómo funciona</a></li>
-              <li className="footer__nav__item"><a className="footer__nav__link t-16 t-lh-1.2 t-14@xs t-600 t-uppercase" href="/privacy">Privacidad</a></li>
-              <li className="footer__nav__item"><a className="footer__nav__link t-16 t-lh-1.2 t-14@xs t-600 t-uppercase" href="/terms">Términos</a></li>
+              <li className="footer__nav__item"><a className="footer__nav__link t-16 t-lh-1.2 t-14@xs t-600 t-uppercase" href="/politica-de-privacidad">Privacidad</a></li>
+              <li className="footer__nav__item"><a className="footer__nav__link t-16 t-lh-1.2 t-14@xs t-600 t-uppercase" href="/terminos-y-condiciones">Términos</a></li>
             </ul>
           </div>
         </section>
