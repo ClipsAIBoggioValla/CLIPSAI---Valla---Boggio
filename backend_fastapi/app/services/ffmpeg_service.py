@@ -548,9 +548,33 @@ def cut_segment(
     return str(out)
 
 
-def _filtro_teaser_bw() -> str:
-    """Filtergraph -vf del teaser: B&W + zoom 1.08 (issue #116)."""
+def _filtro_teaser_bw(width: int | None = None, height: int | None = None) -> str:
+    """Filtergraph -vf del teaser: B&W + zoom 1.08 (issue #116).
+
+    Con dimensiones explícitas el crop vuelve al tamaño original del cuerpo;
+    sin ellas se conserva el filtro histórico para compatibilidad.
+    """
+    if width and height:
+        zoom = f"scale=trunc(iw*{ZOOM_TEASER}/2)*2:trunc(ih*{ZOOM_TEASER}/2)*2"
+        return f"eq=saturation=0,{zoom},crop={width}:{height}"
     return FILTRO_TEASER_BW
+
+
+def _video_size(src: Path) -> tuple[int, int] | None:
+    """Dimensiones del primer stream de video, o None si ffprobe falla."""
+    cmd = [
+        "ffprobe", "-v", "error", "-select_streams", "v:0",
+        "-show_entries", "stream=width,height", "-of", "csv=p=0:s=x", str(src),
+    ]
+    try:
+        result = subprocess.run(cmd, capture_output=True, text=True, timeout=10)
+        stdout = result.stdout
+        if isinstance(stdout, bytes):
+            stdout = stdout.decode(errors="ignore")
+        width, height = stdout.strip().split("x")
+        return int(width), int(height)
+    except (OSError, TypeError, ValueError, subprocess.SubprocessError):
+        return None
 
 
 def _cortar_teaser_bw(
@@ -567,12 +591,14 @@ def _cortar_teaser_bw(
     duration = _exigir_rango_cut(hook_start, hook_end)
     out.parent.mkdir(parents=True, exist_ok=True)
     _check_ffmpeg()
+    size = _video_size(src)
+    vf = _filtro_teaser_bw(*size) if size else _filtro_teaser_bw()
     cmd: list[str] = [
         "ffmpeg", "-y",
         "-ss", f"{hook_start:.3f}",
         "-i", str(src),
         "-t", f"{duration:.3f}",
-        "-vf", _filtro_teaser_bw(),
+        "-vf", vf,
         "-c:v", "libx264", "-preset", "ultrafast", "-crf", "18",
         "-c:a", "aac", "-b:a", "192k",
         "-movflags", "+faststart",
@@ -719,7 +745,8 @@ def _filtro_sfx_whoosh(hook_dur: float) -> str:
     delay_ms = int(max(0.0, hook_dur - SFX_DURACION + 0.25) * 1000)
     return (
         f"[2:a]volume={VOLUMEN_SFX},afade=t=in:st=0:d=0.08,"
-        f"afade=t=out:st={SFX_DURACION - 0.25:.3f}:d=0.25,adelay={delay_ms}|all=1[sfx]"
+        f"afade=t=out:st={SFX_DURACION - 0.25:.3f}:d=0.25,adelay=delays={delay_ms}:all=1[sfx];"
+        "[a][sfx]amix=inputs=2:duration=first:normalize=0[aout]"
     )
 
 
@@ -749,8 +776,7 @@ def _filtro_y_maps(
         return video + audio, ["-map", "[v]", "-map", "[a]"]
     return (
         video + audio
-        + f"{_filtro_sfx_whoosh(hook_dur)};"
-        + "[v][a][sfx]amix=inputs=2:duration=first:normalize=0[aout]",
+        + _filtro_sfx_whoosh(hook_dur),
         ["-map", "[v]", "-map", "[aout]"],
     )
 

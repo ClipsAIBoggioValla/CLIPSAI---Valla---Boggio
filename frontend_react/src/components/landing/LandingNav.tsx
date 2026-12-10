@@ -17,7 +17,19 @@ export default function LandingNav() {
           ))}
         </nav>
         <div className="landing-nav-actions">
-          <Link to="/auth" className="landing-btn landing-btn-primary">
+          <details className="landing-mobile-menu">
+            <summary aria-label="Abrir navegación">
+              <i className="bi bi-list" aria-hidden="true" />
+            </summary>
+            <nav aria-label="Secciones de ClipsAI">
+              {LANDING_NAV_LINKS.map((link) => (
+                <a key={link.href + link.label} href={link.href} className="landing-mobile-nav-link">
+                  {link.label}
+                </a>
+              ))}
+            </nav>
+          </details>
+          <Link to="/auth" className="landing-btn landing-btn-nav">
             Probar gratis
           </Link>
         </div>

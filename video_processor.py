@@ -931,8 +931,8 @@ def _filtro_teaser_cuerpo(con_sfx: bool) -> str:
         base
         + "[v0][a0][v1][a1]concat=n=2:v=1:a=1[v][a];"
         + f"[2:a]volume={VOLUMEN_SFX},afade=t=in:st=0:d=0.08,"
-        + f"afade=t=out:st={SFX_DURACION - 0.25:.3f}:d=0.25,adelay={delay_ms}|all=1[sfx];"
-        + "[v][a][sfx]amix=inputs=2:duration=first:normalize=0[aout]"
+        + f"afade=t=out:st={SFX_DURACION - 0.25:.3f}:d=0.25,adelay=delays={delay_ms}:all=1[sfx];"
+        + "[a][sfx]amix=inputs=2:duration=first:normalize=0[aout]"
     )
 
 

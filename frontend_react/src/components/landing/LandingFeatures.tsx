@@ -20,7 +20,6 @@ export default function LandingFeatures() {
         <div className="landing-features-grid">
           {LANDING_FEATURES.map((feature) => (
             <article key={feature.title} className="landing-feature-card">
-              <span className="landing-feature-chip">{feature.chip}</span>
               <span className="landing-feature-icon" aria-hidden="true">
                 <i className={`bi ${feature.icon}`} />
               </span>

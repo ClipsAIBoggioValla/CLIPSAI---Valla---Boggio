@@ -112,7 +112,7 @@ export default function BillingPage() {
             </p>
           </section>
           <section className="card-spark">
-            <h2 className="mb-2 text-lg font-bold">Planes</h2>
+            <h2 className="mb-2 text-lg font-bold">Planes de ClipsAI</h2>
             {message && <div role="alert" className="mb-4 alert-custom alert-custom-danger">{message}</div>}
             <div className="grid gap-3 md:grid-cols-3">
               {plans.map((plan) => (
@@ -125,7 +125,7 @@ export default function BillingPage() {
                       {checkoutLoading === `stripe:${plan.id}` ? 'Redirigiendo…' : 'Pagar con Stripe'}
                     </button>
                     <button className="btn-custom btn-custom-secondary" disabled={checkoutLoading !== null || plan.price_cents === 0} onClick={() => startCheckout('mercadopago', plan.id)}>
-                      {checkoutLoading === `mercadopago:${plan.id}` ? 'Redirigiendo…' : 'Pagar con MercadoPago'}
+                      {checkoutLoading === `mercadopago:${plan.id}` ? 'Redirigiendo…' : 'Pagar con Mercado Pago'}
                     </button>
                   </div>
                 </article>
