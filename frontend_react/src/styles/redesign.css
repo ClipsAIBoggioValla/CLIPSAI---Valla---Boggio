@@ -214,9 +214,28 @@ button, a { -webkit-tap-highlight-color: transparent; }
 
 /* Public landing: match the creator workspace without losing its editorial feel. */
 .dala-experience {
+  position: relative;
+  isolation: isolate;
+  min-height: 100vh;
+  overflow-x: clip;
   color: #f4f3f8;
   background: #000;
   font-family: 'Plus Jakarta Sans', sans-serif;
+}
+.dala-experience *, .dala-experience *::before, .dala-experience *::after { box-sizing: border-box; }
+.dala-experience .dala-particle-canvas { position: fixed; z-index: 0; inset: 0; display: block; width: 100%; height: 100%; pointer-events: none; }
+.dala-experience .dala-main { position: relative; z-index: 1; }
+.dala-experience .section { position: relative; width: 100%; scroll-margin-top: 6rem; }
+.dala-experience .sr {
+  position: absolute !important;
+  width: 1px !important;
+  height: 1px !important;
+  padding: 0 !important;
+  margin: -1px !important;
+  overflow: hidden !important;
+  clip: rect(0, 0, 0, 0) !important;
+  white-space: nowrap !important;
+  border: 0 !important;
 }
 .dala-experience::before {
   background:
@@ -225,11 +244,44 @@ button, a { -webkit-tap-highlight-color: transparent; }
     radial-gradient(ellipse at 62% 8%, rgba(91,83,145,.13), transparent 34%);
 }
 .dala-experience .header {
+  position: fixed;
+  inset: 0 0 auto;
+  z-index: 1000;
   background: rgba(10,11,16,.78);
   border-bottom-color: rgba(255,255,255,.08);
   backdrop-filter: blur(20px);
 }
-.dala-experience .header__inner { max-width: 1440px; margin: auto; padding: 0 clamp(1.25rem, 6vw, 5.5rem); }
+.dala-experience .header__bg, .dala-experience .header__bg-inner { position: absolute; inset: 0; pointer-events: none; }
+.dala-experience .header__inner { position: relative; display: flex; align-items: center; gap: 1.5rem; min-height: 76px; max-width: 1440px; margin: auto; padding: 0 clamp(1.25rem, 6vw, 5.5rem); }
+.dala-experience .header__logo, .dala-experience .footer__logo { flex: none; text-decoration: none; }
+.dala-experience .nav { margin-left: auto; }
+.dala-experience .nav__list, .dala-experience .footer__nav { display: flex; align-items: center; gap: clamp(.75rem, 2vw, 1.75rem); list-style: none; margin: 0; padding: 0; }
+.dala-experience .nav__link, .dala-experience .footer__nav__link { color: #c1bdce; font-size: .82rem; font-weight: 600; text-decoration: none; transition: color .2s ease; }
+.dala-experience .nav__link:hover, .dala-experience .footer__nav__link:hover { color: #fff; }
+.dala-experience .nav__cta { display: none; }
+.dala-experience .nav-toggle { display: none; }
+.dala-experience .header__cta { display: flex; align-items: center; }
+.dala-experience .header__cta .btn, .dala-experience .nav__cta .btn, .dala-experience .landing__body .btn, .dala-experience .footer__head .btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 46px;
+  padding: .75rem 1.3rem;
+  border: 1px solid rgba(182,165,255,.4);
+  border-radius: 12px;
+  color: #fff;
+  font-size: .82rem;
+  font-weight: 700;
+  text-decoration: none;
+  background: linear-gradient(110deg, #8052ff, #15846e);
+  transition: transform .2s ease, filter .2s ease;
+}
+.dala-experience .header__cta .btn:hover, .dala-experience .nav__cta .btn:hover, .dala-experience .landing__body .btn:hover, .dala-experience .footer__head .btn:hover { filter: brightness(1.12); transform: translateY(-1px); }
+.dala-experience .footer { display: block; min-height: 0; padding: clamp(5rem, 9vw, 8rem) 0 0; }
+.dala-experience .footer__head { width: min(100% - 2.5rem, 60rem); margin: 0 auto clamp(4rem, 8vw, 7rem); text-align: center; }
+.dala-experience .footer__bar { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 1.5rem; width: 100%; padding: 1.5rem clamp(1.25rem, 6vw, 5.5rem); border: 0; border-top: 1px solid rgba(255,255,255,.08); border-radius: 0; background: transparent !important; box-shadow: none !important; }
+.dala-experience .footer__copyright { display: flex; flex-wrap: wrap; gap: .5rem 1.25rem; color: #858293; font-size: .8rem; }
+.dala-experience .footer__nav { justify-content: flex-end; gap: 1.5rem; }
 .dala-experience .clipsai-wordmark { font-size: 1.05rem; font-weight: 750; letter-spacing: -.06em; }
 .dala-experience .landing {
   display: grid;
@@ -242,6 +294,7 @@ button, a { -webkit-tap-highlight-color: transparent; }
   padding: 8.5rem clamp(1.5rem, 8vw, 7rem) 5rem;
 }
 .dala-experience .landing__title {
+  display: block;
   max-width: 8ch;
   width: auto;
   margin: 0;
@@ -251,6 +304,7 @@ button, a { -webkit-tap-highlight-color: transparent; }
   letter-spacing: -.085em;
   line-height: .88;
 }
+.dala-experience .landing__title > span { display: block; }
 .dala-experience .landing__title span:nth-child(2) {
   color: transparent;
   background: linear-gradient(105deg, #8052ff 4%, #15846e 75%);
@@ -259,12 +313,12 @@ button, a { -webkit-tap-highlight-color: transparent; }
 }
 .dala-experience .landing__body {
   width: min(100%, 34rem);
-  padding: clamp(1.5rem, 3vw, 2.5rem);
-  border: 1px solid rgba(255,255,255,.095);
-  border-radius: 22px;
-  background: linear-gradient(145deg, rgba(25,27,38,.78), rgba(16,18,25,.6));
-  box-shadow: 0 24px 70px rgba(0,0,0,.2);
-  backdrop-filter: blur(14px);
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+  backdrop-filter: none;
 }
 .dala-experience .landing__body > div:first-child { color: #b7a0ff; letter-spacing: .13em; }
 .dala-experience .landing__body p { color: #c6c5cf; font-size: clamp(1rem, 1.5vw, 1.18rem); line-height: 1.75; }
@@ -290,8 +344,6 @@ button, a { -webkit-tap-highlight-color: transparent; }
 .dala-experience .clip-showcase__result-label, .dala-experience .workflow__eyebrow { color: #b7a0ff; }
 .dala-experience .clip-showcase__result blockquote { border-color: #65d8b7; }
 .dala-experience .workflow__step { border-color: rgba(255,255,255,.1); border-top-color: rgba(128,82,255,.65); border-radius: 16px; background: rgba(255,255,255,.025); }
-.dala-experience .footer__head { max-width: 60rem; }
-.dala-experience .footer__bar { border-top-color: rgba(255,255,255,.08); }
 .dala-experience .nav-toggle { border: 1px solid rgba(255,255,255,.12); border-radius: 12px; background: #181a23; }
 .dala-experience .nav.is-open .nav__list { background: rgba(10,11,16,.97); }
 
@@ -316,8 +368,18 @@ button, a { -webkit-tap-highlight-color: transparent; }
     padding: 8rem 1.25rem 4rem;
   }
   .dala-experience .landing__title { width: 100%; font-size: clamp(3.8rem, 17vw, 6rem); }
-  .dala-experience .landing__body { width: 100%; padding: 1.35rem; }
+  .dala-experience .landing__body { width: 100%; padding: 0; }
   .dala-experience #clips { padding-right: 1.25rem; padding-left: 1.25rem; }
+  .dala-experience .header__inner { min-height: 68px; padding-right: 4.5rem; }
+  .dala-experience .header__cta { display: none; }
+  .dala-experience .nav-toggle { position: fixed; top: .8rem; right: 1rem; z-index: 1002; display: grid; width: 42px; height: 42px; place-items: center; color: #fff; cursor: pointer; }
+  .dala-experience .nav { margin: 0; }
+  .dala-experience .nav__list { display: none; }
+  .dala-experience .nav.is-open .nav__list { position: fixed; inset: 0; z-index: 1001; display: flex; flex-direction: column; justify-content: center; gap: 2rem; background: rgba(0,0,0,.97); }
+  .dala-experience .nav.is-open .nav__link { color: #f4f3f8; font-size: clamp(1.6rem, 7vw, 2.5rem); }
+  .dala-experience .nav.is-open .nav__cta { display: block; }
+  .dala-experience .footer__bar { grid-template-columns: 1fr; justify-items: center; gap: 1rem; padding: 1.5rem 1.25rem; text-align: center; }
+  .dala-experience .footer__copyright, .dala-experience .footer__nav { justify-content: center; }
 }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { scroll-behavior: auto !important; animation-duration: .01ms !important; transition-duration: .01ms !important; }
