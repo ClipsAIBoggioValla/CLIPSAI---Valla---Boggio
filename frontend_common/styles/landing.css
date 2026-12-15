@@ -76,7 +76,7 @@ html { scroll-behavior: smooth; }
   -webkit-backdrop-filter: blur(16px);
   border-bottom: 1px solid var(--border-subtle);
 }
-.landing-nav-inner { display: flex; align-items: center; justify-content: space-between; gap: 1.5rem; height: 72px; }
+.landing-nav-inner { display: flex; align-items: center; justify-content: space-between; gap: 1rem 1.5rem; min-height: 72px; padding-block: 0.5rem; flex-wrap: wrap; }
 .landing-brand {
   display: inline-flex;
   align-items: center;
@@ -107,7 +107,7 @@ html { scroll-behavior: smooth; }
   outline-offset: 3px;
   border-radius: var(--radius-md);
 }
-.landing-nav-actions { display: flex; align-items: center; gap: 0.65rem; }
+.landing-nav-actions { display: flex; align-items: center; gap: 0.65rem; margin-left: auto; }
 .landing-skip-link {
   position: absolute;
   left: -9999px;
@@ -510,9 +510,12 @@ html { scroll-behavior: smooth; }
 @media (max-width: 720px) {
   html { scroll-behavior: auto; }
   .landing-nav-links { display: none; }
+  .landing-nav-actions { width: 100%; }
+  .landing-nav-actions .landing-btn { width: 100%; }
   .landing-section { padding: 3.5rem 0; }
   .landing-hero { padding: 3rem 0 2.5rem; }
   .landing-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .landing-phone { max-width: 260px; }
   .landing-clip-card { padding: 0.6rem; }
   .landing-clip-card-featured { left: -1%; width: 148px; }
   .landing-clip-card-social { right: -1%; width: 174px; }
@@ -522,10 +525,17 @@ html { scroll-behavior: smooth; }
   .landing-footer-bottom { flex-direction: column; text-align: center; }
 }
 @media (max-width: 460px) {
-  .landing-clip-card-featured { top: 23%; left: 0; width: 132px; }
-  .landing-clip-card-social { right: 0; bottom: 4%; width: 158px; }
+  .landing-container { padding: 0 1rem; }
+  .landing-nav-actions .landing-btn { min-height: 44px; padding-inline: 1rem; }
+  .landing-stats { grid-template-columns: 1fr; }
+  .landing-hero-visual { min-height: 420px; }
+  .landing-phone { max-width: min(100%, 240px); }
+  .landing-clip-card-featured { top: 18%; left: 0; width: min(40vw, 132px); }
+  .landing-clip-card-social { right: 0; bottom: 2%; width: min(48vw, 158px); }
   .landing-clip-card-preview { padding: 0.45rem; }
   .landing-social-row { gap: 0.3rem; font-size: 0.58rem; }
+  .landing-panel { padding: 1.25rem; }
+  .landing-monitor-row-top { flex-wrap: wrap; }
 }
 @media (prefers-reduced-motion: reduce) {
   html { scroll-behavior: auto; }
